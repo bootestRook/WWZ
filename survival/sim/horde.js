@@ -8,6 +8,7 @@ function createHorde(s) {
     const health = [90, 150, 135, 360, 195, 145, 130, 245];
     const baseDamage = [8, 7, 11, 20, 8, 10, 23, 14];
     const speed = [5.15, 4.6, 6.6, 5, 4.8, 6.3, 5.85, 4.45];
+    const retargetRadius=10, retargetGain=3, retargetCooldown=3*60;
     // One 128 KiB table of linked-list heads, reused each simulation tick.
     // The 4 m cells wrap every 1024 m; queries check exact world coordinates.
     // Zero ends a chain. The wire protocol caps a snapshot at 20,000 actors.
@@ -199,7 +200,7 @@ function createHorde(s) {
             delay:.45, wind:0, nav:null, special:null, readyAt:0, action:0, recover:0, mantle:null, crossing:null,
             siege:false, scream:kind===1,
             climbing:null, tries:0, shiftX:0, shiftZ:0, home:0, px:0,pz:0, link:0,
-            avoidX:0,avoidZ:0, wing:0, pursueAt:0};
+            avoidX:0,avoidZ:0, wing:0, pursueAt:0, retargetAt:0};
         actors.push(e);
         if (!lane) return e;
         e.home=e.side;
@@ -213,6 +214,8 @@ function createHorde(s) {
     function pursue(spot,p){
         const e=spawn(null,0,0);
         e.pursuer=true;
+        e.assignedPlayer=p;
+        lockTarget(e,p);
         e.lip=spot.lip;
         // 4 is a pounce for leapers and a low crawl for ordinary runners.
         // Start prone in the blind side passage, behind the return wall.
@@ -221,7 +224,6 @@ function createHorde(s) {
         spot.phase=0;
         e.y=spot.y+(spot.sill||0);
         crawl(e,spot,0);
-        e.target=p;
         e.trail=[spot.x,spot.y,spot.z];
     }
 
@@ -356,7 +358,7 @@ function createHorde(s) {
             const pile = e.climbing.pile;
             if (pile.epoch === e.climbing.epoch) {
                 pile.slots &= ~(1<<e.climbing.slot);
-                if (++pile.losses >= 2) topple(pile,p,source);
+                if (++pile.losses >= 2) topple(pile);
             }
         }
         s.kill(p, e, head);
@@ -375,11 +377,9 @@ function createHorde(s) {
     // Bodies wedged against either side of the isolation fence support a
     // shortcut over it. Loss of two supports releases the whole pile.
     const piles = [{side:-1},{side:1}];
-    function topple(pile,player,source) {
+    function topple(pile) {
         s.emit({type:'crash',kind:0,x:pile.side*7,y:1,z:-92});
         pile.epoch++;
-        pile.cause=player;
-        pile.source=source;
         pile.slots = pile.losses = 0;
         pile.closed = time + 2.5;
     }
@@ -411,7 +411,6 @@ function createHorde(s) {
         if (p.epoch !== c.epoch && c.stage < 2) {
             if (c.stage !== -1) {
                 c.stage=-1; e.hit=.18; e.vy=0;
-                if (p.cause && e.y>1 && damage(e,24*e.y,p.cause,false,false,p.source)) return;
             }
             e.action=7+Math.min(.99,-e.vy/11);
             e.vy -= dt*18;
@@ -465,11 +464,28 @@ function createHorde(s) {
         }
     }
 
+    function canTarget(e,p) {
+        return p.hp>0 && (!e.lane || active[p.id]<(e.kind ? 8 : 5));
+    }
+    function canSeeTarget(e,p) {
+        return p.y>=e.y-1.6 && s.clear(e,p) || canSeeOver(e,p);
+    }
+    function lockTarget(e,p) {
+        if (e.lane) {
+            if (e.target) active[e.target.id]--;
+            active[p.id]++;
+        }
+        // The route back belongs to the runner. Only the forward path and
+        // any planned jump belong to the previous target.
+        e.nav=e.lip=null;
+        e.target=p;
+        e.retargetAt=frame+retargetCooldown;
+    }
     function acquire(e,attacker) {
         let range2 = (attacker ? 22 : e.roamer ? 24 : e.kind ? 16 : 10)**2, found;
         for (const p of v.players) {
             if (attacker && p!==attacker) continue;
-            if (p.hp <= 0 || e.lane && active[p.id] >= (e.kind ? 8 : 5)) continue;
+            if (!canTarget(e,p)) continue;
             const d = (p.x-e.x)**2 + (p.z-e.z)**2;
             if (d>=range2) continue;
             // Keep pressure on the objective. Runners already pounding it
@@ -481,14 +497,30 @@ function createHorde(s) {
                 // The host retains events for .32 s, longer than a scan cycle.
                 if (d>(p.run ? 16 : ahead>0 ? 12 : 7)**2 && !loud(p)) continue;
             }
-            if (p.y>=e.y-1.6 && s.clear(e,p) || canSeeOver(e,p)) {range2=d; found=p;}
+            if (canSeeTarget(e,p)) {range2=d; found=p;}
         }
         if (!found) return;
         if (e.roamer) e.roamer.alert=Math.max(e.roamer.alert,frame+120);
-        if (e.lane) active[found.id]++;
-        e.target = found;
+        lockTarget(e,found);
         e.wind=e.attack=0;
         e.trail = [e.x,e.y,e.z];
+    }
+    function retarget(e) {
+        const current=e.target;
+        const distance=Math.hypot(current.x-e.x,current.y-e.y,current.z-e.z);
+        if (distance<=retargetGain) return;
+        const limit2=Math.min(retargetRadius,distance-retargetGain)**2;
+        let best=Infinity, found;
+        for (const p of v.players) {
+            if (p===current || !canTarget(e,p) || e.pursuer && p.bot) continue;
+            const dy=p.y-e.y;
+            if (Math.abs(dy)>1.6) continue;
+            const d2=(p.x-e.x)**2+dy*dy+(p.z-e.z)**2;
+            if (d2>limit2 || d2>=best || !canSeeTarget(e,p)) continue;
+            best=d2;
+            found=p;
+        }
+        if (found) lockTarget(e,found);
     }
     function loud(p) {
         return v.events?.some(a=>a.pid===p.id && !a.drone &&
@@ -759,11 +791,12 @@ function createHorde(s) {
         e.attack=0;
         if(!e.dropping)e.vy=0;
     }
-    // Visibility gates first contact and damage. Once acquired, follow the
-    // player until downed, including around corners and between decks.
+    // Losing sight or finding no better target never ends a chase.
     function chase(e,dt,pace) {
+        if (e.target && e.target.hp<=0) disengage(e);
+        else if (e.target && v.players.length>1 && frame>=e.retargetAt && (frame+e.id)%12===0 &&
+            e.grounded && e.wind<=0 && e.attack<=0) retarget(e);
         const p=e.target, trail=e.trail, j=trail.length-3;
-        if (p && p.hp<=0) disengage(e);
         if(e.target && !e.lane && !e.lip && e.grounded && e.y-p.y>1.6 &&
             (!e.nav || frame>=e.nav.check) && !e.nav?.path && !e.nav?.climb)
             e.lip=pursuitDrop(s,e,p);

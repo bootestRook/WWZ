@@ -65,12 +65,25 @@ test('电场靠快照续播，起止与半秒脉冲遵守主机时间',()=>{
     assert.deepEqual(fx.frame(12,state),[]);
 });
 test('钩索端点在移动和开镜时仍与锚点重合，松开后立即消失',()=>{
-    const fx=layer(),hook={x:3,y:25,z:-42};
-    const p={...player,hook,hookCd:HOOK.cool-.3};
+    const fx=layer(),hook={x:3,y:15,z:-22};
+    const p={...player,hook,hookAge:.3};
     for(const self of [1,2]){
         const [rope]=fx.frame(.3,{players:[p]},{...cam,x:1,yaw:.31,pitch:.68,fov:.53},self);
         assert.equal(rope[11],-2);
         for(const [i,axis] of ['x','y','z'].entries())assert(Math.abs(rope[i]+rope[i+4]-hook[axis])<1e-6);
     }
     assert.deepEqual(fx.frame(.4),[]);
+});
+test('打空沿准星伸出再回收，没有挂点光环，自己与队友都可见',()=>{
+    const fx=layer(),hookMiss={x:0,y:1.66,z:-HOOK.range};
+    for(const self of [1,2]){
+        function reach(hookAge){
+            const draws=fx.frame(hookAge,{players:[{...player,hookMiss,hookAge}]},cam,self);
+            assert.deepEqual(draws.map(a=>a[11]),[-2,-5]);
+            return -(draws[0][2]+draws[0][6]);
+        }
+        assert(reach(.05)>reach(.01));
+        assert(Math.abs(reach(.12)-HOOK.range)<1e-6);
+        assert(reach(.27)<reach(.18)&&reach(.18)<HOOK.range);
+    }
 });

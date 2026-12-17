@@ -11,7 +11,7 @@ function defenceObjects(objects) {
         {m:[1,0,0,0,1,0,0,0,1,x,y+height/2,z],size:[2*half,height,2*half]}
     ]});
 }
-const HOOK = {range:65,cool:3};
+const HOOK = {range:65,missTime:.3};
 const ULT_COST = 5400;
 const HEROES = [
     {name:'陆骁',tag:'水上救援队长',color:'#ffa349',bio:'最后一艘渡船靠岸时，陆骁把自己的船票交给了担架上的孩子。',

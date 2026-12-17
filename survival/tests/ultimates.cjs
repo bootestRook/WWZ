@@ -149,7 +149,7 @@ test('破潮光矛沿准星贯穿，侧面掩体、光束边界、背后和终�
     assert.equal(p.charge,0);
 });
 
-test('击倒支撑者导致的二次坠落伤害保留击杀归属，仅 Q 引起的坠落不回充',()=>{
+test('击倒支撑者会使上层跌落，跌落不扣血、不给击杀或充能',()=>{
     for(const ult of [true,false]){
         const {p,s,targets,cast}=range(0);
         const [a,b,top]=targets([0,-8,90],[0,-9,90],[0,-10,50]);
@@ -171,8 +171,9 @@ test('击倒支撑者导致的二次坠落伤害保留击杀归属，仅 Q 引�
         }
         assert.equal(pile.epoch,1);
         assert.equal(top.climbing.stage,-1);
-        assert.equal(p.kills,3);
-        assert.equal(p.charge,ult?0:230);
+        assert.equal(top.hp,50);
+        assert.equal(p.kills,2);
+        assert.equal(p.charge,ult?0:180);
     }
 });
 

@@ -44,12 +44,34 @@ function createRadar(canvas,world){
     }
     const beam=c.createLinearGradient(0,0,0,-69);
     beam.addColorStop(0,'#72ffe47a');beam.addColorStop(1,'#72ffe400');
+    // One tiny dot per occupied cell keeps dense waves from filling the map.
+    const cell=4,cols=Math.ceil(180/cell),occupied=new Uint8Array(cols*cols);
+    function contacts(p,actors,below){
+        occupied.fill(0);
+        c.save();c.rotate(p.yaw);c.beginPath();
+        for(let i=0;i<actors.length;i+=10){
+            if(actors[i+6]<=0||(actors[i+2]< -2.5)!==below)continue;
+            let x=(actors[i+1]-p.x)*scale,z=(actors[i+3]-p.z)*scale;
+            const d2=x*x+z*z;
+            if(d2>82*82)continue;
+            // Keep close contacts outside the player's arrow, on the same bearing.
+            if(d2<15*15){
+                if(!d2)z=-15;
+                else {const k=15/Math.sqrt(d2);x*=k;z*=k;}
+            }
+            const index=Math.floor((z+90)/cell)*cols+Math.floor((x+90)/cell);
+            if(occupied[index])continue;
+            occupied[index]=1;
+            c.moveTo(x+1.5,z);c.arc(x,z,1.5,0,turn);
+        }
+        c.fillStyle='#ff3838';c.fill();c.restore();
+    }
     let last=-Infinity;
-    return (v,p)=>{
+    return (v,p,actors)=>{
         const now=performance.now();
         if(now-last<30)return;
         last=now;
-        const layer=p.y< -2.5?tunnels:surface;
+        const below=p.y< -2.5,layer=below?tunnels:surface;
         c.fillStyle=ink;c.fillRect(-90,-90,180,180);
         c.save();c.rotate(p.yaw);
         c.drawImage(layer,(512+p.x)*scale-90,(576+p.z)*scale-90,180,180,-90,-90,180,180);
@@ -62,6 +84,7 @@ function createRadar(canvas,world){
         }
         c.restore();
         c.fillStyle=beam;c.beginPath();c.moveTo(0,0);c.lineTo(-46,-69);c.lineTo(46,-69);c.fill();
+        contacts(p,actors,below);
         const northX=Math.sin(p.yaw),northY=-Math.cos(p.yaw);
         c.save();c.translate(northX*81,northY*81);
         disk(7,ink);c.font='bold 11px Arial';c.textAlign='center';c.fillStyle='#fbfbef';c.fillText('N',0,4);
@@ -69,7 +92,7 @@ function createRadar(canvas,world){
         const taken=[];
         function mark(o,core){
             const x=o.x-p.x,z=o.z-p.z,d=Math.hypot(x,z)*scale;
-            const r=Math.min(65,Math.max(23,d)),angle=Math.atan2(x,-z)+p.yaw;
+            const r=Math.min(65,Math.max(core?32:28,d)),angle=Math.atan2(x,-z)+p.yaw;
             // Separate icons sharing a bearing at the rim or near the player.
             let u,w;
             for(const n of [0,1,-1,2,-2,3,-3]){
@@ -137,7 +160,7 @@ function createHUD(root,world){
             <div class="order" data-h="pursuit" hidden>${icon('marker')}${field('pressure')}</div>
         </div>
         <div class="heading"><div class="ticks" data-h="ticks">${ticks}</div><b data-h="bearing"></b></div>
-        <canvas class="radar" data-h="radar" aria-label="小地图，显示自己、核心与队友" width="360" height="360"></canvas>
+        <canvas class="radar" data-h="radar" aria-label="小地图，显示自己、队友、核心与附近的感染者" width="360" height="360"></canvas>
         <div class="marks">${'<div class="pin" hidden><b></b><span></span><i></i></div>'.repeat(7)}</div>
         <div class="team">${`<div class="mate" hidden>${badge}<div><b></b><i class="gauge"><i></i></i></div><span></span></div>`.repeat(3)}</div>
         <div class="loadout">
@@ -220,9 +243,10 @@ function createHUD(root,world){
         text(ui.ulttime,ready?'就绪':Math.floor(100*p.charge/ULT_COST)+'%');
         meter(ui.skill,1-p.skill/role.cool,p.buff>0?'active':p.skill>0?'cooling':'ready');
         text(ui.skilltime,p.buff>0?Math.ceil(p.buff)+'s':p.skill>0?Math.ceil(p.skill)+'s':'');
-        meter(ui.hook,1-p.hookCd/HOOK.cool,p.hook?'active':p.hookCd>0?'cooling':'ready');
-        text(ui.hooktime,p.hook?Math.round(Math.hypot(p.hook.x-p.x,p.hook.y-p.y-1.66,p.hook.z-p.z))+'m':
-            p.hookCd>0?(Math.ceil(p.hookCd*10)/10).toFixed(1)+'s':'');
+        const range=p.hook?Math.hypot(p.hook.x-p.x,p.hook.y-p.y-1.66,p.hook.z-p.z):p.hookRange;
+        ui.cross.classList.toggle('in-reach',!!p.hookRange);
+        meter(ui.hook,p.hook?1-range/p.hook.distance:1,p.hook?'active':'ready');
+        text(ui.hooktime,range?Math.round(range)+'m':'');
     }
     function updateStatus(v,p,ads){
         const prep=v.phase==='prep',sec=Math.max(0,Math.ceil(v.left)),role=ROLES[p.role],gun=GUNS[p.gun];
@@ -427,7 +451,7 @@ function createHUD(root,world){
                 noticeUntil=now+2.4;
             }else if(e.type==='hurt'){
                 wounded=now+.65;fromX=e.x;fromZ=e.z;
-            }else if(e.type==='ult'||e.type==='skill'||e.type==='hook'){
+            }else if(e.type==='ult'||e.type==='skill'||e.type==='hook'&&!e.miss){
                 const duration=e.type==='ult'?.85:e.type==='skill'?.48:.26;
                 if(now+duration>castUntil){
                     castUntil=now+duration;castLength=duration;
@@ -465,7 +489,7 @@ function createHUD(root,world){
     }
     return function draw(v,p,events,ads,dt,stats){
         updateStatus(v,p,ads);
-        radar(v,p);
+        radar(v,p,stats.actors);
         directions(v,p,ads,stats);
         feedback(v,p,events,ads);
         text(ui.fps,stats.fps||'–');

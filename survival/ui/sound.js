@@ -609,9 +609,9 @@ function createSound(){
             case 'hook':
                 if(own){
                     play('bolt',.33,1.18,-.34);
-                    play('reel',.23,1,-.21,.025);
-                    play('dent',.19,.76,pan,.08);
-                }else if(d<35)play('dent',.24*gain,1,pan);
+                    play('reel',e.miss?.14:.23,e.miss?1.45:1,-.21,e.miss?.12:.025);
+                    if(!e.miss)play('dent',.19,.76,pan,.08);
+                }else if(!e.miss&&d<35)play('dent',.24*gain,1,pan);
                 break;
             case 'ult':{
                 const level=own?1:gain,dir=own?0:pan;

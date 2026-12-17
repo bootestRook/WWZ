@@ -190,7 +190,7 @@ function createMenu(root, send) {
         if(entering && !draft) {
             draft={name:next.name,address:next.address,code:''};
             tab='create';
-        } else if(!entering) draft=null;
+        } else if(next.mode!=='lan') draft=null;
 
         m=next;
         root.dataset.page=m.screen;

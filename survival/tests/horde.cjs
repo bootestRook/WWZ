@@ -278,6 +278,68 @@ function duel(kind,distance) {
     s.run(1);
     return {s,e,p};
 }
+test('长途追击只转向十米内最近的活人，换人冷却三秒，倒地仍沿原路回撤',()=>{
+    const {s,e,p}=duel(0,18);
+    p.z=-150;
+    const b={...p,id:1,x:11,z:-26},c={...b,id:2,x:13},down={...b,id:3,x:1,hp:0,down:15};
+    s.v.players.push(b,c,down);
+    s.run(330);
+    assert(e.target===p && e.z< -20);
+    const trail=e.trail,nav=e.nav;
+    Object.assign(b,{x:8,z:e.z});
+    Object.assign(c,{x:5,z:e.z});
+    s.run(12);
+    assert.equal(e.target,c);
+    assert.equal(e.trail,trail);
+    assert.notEqual(e.nav,nav);
+    c.x=130;
+    b.x=18;
+    s.run(167);
+    assert.equal(e.target,c);
+    assert(e.x>10 && Math.abs(e.x-b.x)<10);
+    s.run(13);
+    assert.equal(e.target,b);
+    b.hp=0;
+    s.run(1);
+    assert.equal(e.target,null);
+    for(let i=0;i<900 && e.trail;i++)s.run(1);
+    assert.equal(e.trail,null);
+    assert(Math.hypot(e.x,e.y,e.z)<.05);
+});
+
+test('初次锁定期间不转头，冷却后距离相近不抢仇恨，拉开三米才切换',()=>{
+    const {s,e,p}=duel(0,20);
+    const b={...p,id:1,z:-7};
+    s.v.players.push(b);
+    s.run(120);
+    assert.equal(e.target,p);
+    p.z=e.z-12;
+    b.z=e.z-10;
+    s.run(84);
+    assert.equal(e.target,p);
+    p.z-=2;
+    s.run(12);
+    assert.equal(e.target,b);
+});
+
+test('主潮换人遵守新目标的名额上限，并把旧目标的名额还回去',()=>{
+    const s=game();
+    s.horde.burst(7);
+    const a={id:0,x:0,y:0,z:-18,hp:500},b={...a,id:1},c={...a,id:2};
+    s.v.players.push(a,b,c);
+    for(const [i,e] of s.enemies.entries()){
+        Object.assign(e,{x:i-3,y:0,z:0,pace:4});
+        s.horde.damage(e,1,i<5?a:i===5?b:c,false,true);
+    }
+    a.z=c.z=-150;
+    s.run(204);
+    assert.equal(s.enemies.filter(e=>e.target===b).length,5);
+    b.z=-150;
+    a.z=-22;
+    s.run(192);
+    assert.equal(s.enemies.filter(e=>e.target===a).length,5);
+});
+
 test('预警后锁定方向，玩家侧闪能躲开扑击和蛮冲，扑空留出反击期',()=>{
     for (const kind of [2,3]) {
         const {s,e,p}=duel(kind,5);

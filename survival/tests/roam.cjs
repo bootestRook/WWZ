@@ -101,6 +101,27 @@ test('散群持续追出原街区，震退和眩晕只打断动作',()=>{
     assert(e.z>108 && e.target===p && p.hp<5000);
 });
 
+test('散群追击途中不会隔墙或隔层换人，可见的近处队员可以接走追兵',()=>{
+    const s=match(box(3,2,25,.5,4,80)),p=s.player;
+    s.horde.repopulate([{x:0,z:0,count:1}]);
+    const [e]=s.enemies;
+    Object.assign(p,{x:0,z:6,run:true});
+    s.run(15);
+    assert.equal(e.target,p);
+    p.z=120;
+    s.run(240);
+    const hidden={...p,id:1,x:4,z:e.z},above={...p,id:2,y:5,z:e.z};
+    s.v.players.push(hidden,above);
+    s.run(36);
+    assert.equal(e.target,p);
+    const nearby={...p,id:3,x:-7,z:e.z};
+    s.v.players.push(nearby);
+    s.run(12);
+    assert.equal(e.target,nearby);
+    s.run(150);
+    assert(nearby.hp<5000);
+});
+
 test('一击倒地也会惊动附近同伴，隔街的另一群不联动',()=>{
     const s=match(),p=s.player;
     s.horde.repopulate([{x:0,z:0,count:4},{x:40,z:0,count:4}]);

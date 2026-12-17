@@ -68,6 +68,25 @@ test('汇合后超额追兵不撤，增援只补全队缺口',()=>{
     assert(original.slice(0,18).every(e=>e.target===p));
 });
 
+test('站外追兵跨组换人后，原组不会因为换人凭空多补一批',()=>{
+    const s=game(2),[a,b]=s.v.players;
+    s.rand=()=>0;
+    a.x=65;
+    b.x=12;
+    for(let i=0;i<12;i++){
+        s.horde.pursue({x:0,y:0,z:-246+i,nx:1,nz:0,yaw:-Math.PI/2,side:1},a);
+    }
+    for(let i=0;i<210;i++)s.horde.tickRoam(1/60);
+    assert(s.enemies.every(e=>e.target===b));
+    const reinforce=createPursuit(s);
+    reinforce();
+    assert.equal(s.enemies.length,12);
+    s.horde.damage(s.enemies[0],1000,b);
+    s.v.time+=4;
+    reinforce();
+    assert(s.enemies.some(e=>e.exit && e.target===a));
+});
+
 test('地缝和高窗都先爬出再起身，高窗越过窗台才落地，联机传递匍匐动作',()=>{
     for(const sill of [0,1.28]){
         const s=game(1);

@@ -107,7 +107,7 @@ test('mixed versions fail on entry without reserving a seat or starting a round'
     host.send('create',{name:'甲'});
     const m=await host.next('room');
     assert.equal(m.protocol,protocol);
-    for(const [op,version] of [['create',undefined],['join',0x42535456],['join',0x42535455],['join',0x39535455],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
+    for(const [op,version] of [['create',undefined],['join',0x42535457],['join',0x42535456],['join',0x42535455],['join',0x39535455],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
         const old=await connect(),closed=once(old.ws,'close');
         old.send(op,{name:'乙',code:m.room.code,protocol:version});
         assert.match((await old.next('error')).text,/版本不一致/);
@@ -345,11 +345,42 @@ if (browser>=0) test('Chrome hosts, Edge joins via LAN, reload transfers leaders
         const b=await visitor('msedge',guest.url,'乙');
         await a.page.locator('button[type=submit]').click();
         await until(()=>a.room?.phase==='map','create');
+        await a.page.locator('#menu .m-line').waitFor();
+        await a.page.keyboard.press('Escape');
+        await a.page.locator('#menu .m-connect').waitFor();
+        assert.equal(await a.page.evaluate(()=>sessionStorage.getItem('undertow.room')),null);
+        await a.page.keyboard.press('Escape');
+        await a.page.locator('#menu[data-page=home]').waitFor();
+        await tap(a.page,'lan');
+        a.room=null;
+        await a.page.locator('button[type=submit]').click();
+        await until(()=>a.room?.phase==='map','create after Escape');
         await tap(a.page,'bots');
-        await b.page.locator('input[name=address]').fill(a.room.address);
-        await b.page.locator('input[name=code]').fill(a.room.code);
-        await b.page.locator('button[type=submit]').click();
-        await until(()=>a.room.players.length===2 && !a.room.bots,'join');
+        async function joinRoom(){
+            await b.page.locator('input[name=address]').fill(a.room.address);
+            await b.page.locator('input[name=code]').fill(a.room.code);
+            await b.page.locator('button[type=submit]').click();
+            await until(()=>a.room.players.length===2 && !a.room.bots,'join');
+        }
+        await joinRoom();
+        const code=a.room.code;
+        await tap(a.page,'advance');
+        await Promise.all([a,b].map(c=>c.page.locator('#menu[data-page=hero]').waitFor()));
+        await a.page.keyboard.press('Escape');
+        await Promise.all([a,b].map(c=>c.page.locator('#menu[data-page=map] .m-line').waitFor()));
+        for(const c of [a,b]){
+            assert.equal(c.room.code,code);
+            assert.equal(c.room.players.length,2);
+        }
+        await tap(a.page,'advance');
+        await b.page.locator('#menu[data-page=hero]').waitFor();
+        await b.page.keyboard.press('Escape');
+        await b.page.locator('#menu .m-connect').waitFor();
+        await until(()=>a.room.players.length===1 && a.room.phase==='hero','guest leaves selection');
+        await a.page.keyboard.press('Escape');
+        await a.page.locator('#menu[data-page=map] .m-line').waitFor();
+        assert.equal(await b.page.locator('#menu input[name=code]').inputValue(),code);
+        await joinRoom();
         await tap(a.page,'surge');
         await until(()=>a.room.surge && b.room?.surge,'enable surge for both players');
         await b.page.locator('[data-op="surge"][aria-pressed="true"]:disabled').waitFor({state:'visible'});
@@ -401,6 +432,14 @@ if (browser>=0) test('Chrome hosts, Edge joins via LAN, reload transfers leaders
             await tap(b.page,'start');
             await until(()=>a.v.phase==='prep'&&b.v.phase==='prep'&&a.v.kills===0&&b.v.gate===100,'fresh match');
         }
+        // Hold the resume handshake open so Escape can cancel it deterministically.
+        await a.page.routeWebSocket('**/ws',()=>{});
+        await a.page.reload();
+        await a.page.locator('#overlay[data-panel=disconnect]').waitFor({state:'visible'});
+        await a.page.keyboard.press('Escape');
+        await a.page.locator('#menu[data-page=home]').waitFor();
+        assert.equal(await a.page.evaluate(()=>sessionStorage.getItem('undertow.room')),null);
+        assert(await a.page.locator('#overlay').isHidden());
         assert.deepEqual(errors,[]);
     } finally {
         await Promise.all(instances.map(instance=>instance.close()));

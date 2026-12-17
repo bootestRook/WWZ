@@ -56,11 +56,11 @@ function tick(s) {
 }
 test('地面锁定后发射钩锁，普通感染者追上售票亭、民居、医院塔楼及工地屋顶',t=>{
     const s=game(),p=s.v.players[0];
-    for(const [name,x,z,yaw,pitch,u,w,levels] of [
-        ['售票亭',-21,-49.5,Math.PI/2,.094265,-28,-49.5,[3.2]],
-        ['民居',-420,-495,0,.556308,-420,-501,[9]],
-        ['医院',107,-512,Math.PI/2,1.280635,101,-512,[39]],
-        ['工地',362,-388,0,Math.atan2(44.5-1.66,40),362,-396,[12,24,30,45]]
+    for(const [name,x,z,yaw,anchors,u,w,levels] of [
+        ['售票亭',-21,-49.5,Math.PI/2,[[-32,2.7]],-28,-49.5,[3.2]],
+        ['民居',-420,-495,0,[[-506,8.5]],-420,-501,[9]],
+        ['医院',107,-512,Math.PI/2,[[96,24],[96,38.5]],101,-512,[39]],
+        ['工地',362,-388,0,[[-400,11.7],[-424,29.7],[-428,44.5]],362,-396,[12,24,30,45]]
     ]){
         s.horde.repopulate([]);
         const start=feet([u,0,w]);
@@ -68,17 +68,26 @@ test('地面锁定后发射钩锁，普通感染者追上售票亭、民居、�
         s.horde.repopulate([{...start,count:1}]);
         const [e]=s.enemies;
         Object.assign(e,start,{yaw:yaw+Math.PI,strollAt:1e6});
-        Object.assign(p,feet([x,0,z]),{hp:100,shield:0,yaw,pitch,vx:0,vy:0,vz:0});
+        Object.assign(p,feet([x,0,z]),{hp:100,shield:0,yaw,pitch:0,vx:0,vy:0,vz:0});
         s.v.left=180;
         for(let i=0;i<12;i++)s.step();
         assert.equal(e.target,p);
         assert.equal(e.kind,0);
         const time=s.v.time,landed=[];
+        let next=0,wait=0;
         for(let i=0;i<2400 && p.hp===100;i++){
             const {x,y,z,mantle}=e;
-            s.step(i?{}:{0:{actions:['hook']}});
-            if(!i)assert(p.hook);
-            if(i===200)assert(p.grounded && Math.abs(p.y-levels.at(-1))<.02);
+            if(next<anchors.length&&!p.hook&&!wait){
+                const [face,height]=anchors[next++];
+                const pitch=Math.atan2(height-p.y-1.66,(yaw?p.x:p.z)-face);
+                s.step({0:{actions:['hook'],pitch}});
+                assert(p.hook,name);
+                wait=22;
+            }else{
+                if(!p.hook&&wait)wait--;
+                s.step();
+            }
+            if(i===260)assert(p.grounded && Math.abs(p.y-levels.at(-1))<.02,name);
             assert.equal(e.target,p);
             assert(Math.hypot(e.x-x,e.y-y,e.z-z)<.22,'不允许瞬移');
             if(mantle){

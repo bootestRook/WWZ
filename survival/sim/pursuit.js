@@ -160,7 +160,9 @@ function createPursuit(s){
             const key=group.reduce((mask,p)=>mask|(1<<p.id),0);
             const area=areas.get(key)||{cap:0,next:0,paths:new Map(),turn:0};
             current.set(key,area);
-            const count=active.filter(e=>group.includes(e.target)).length;
+            // A switch is not a casualty. Reserve the original group's slot
+            // and account for the incoming threat in the new group only once.
+            const count=active.filter(e=>group.includes(e.assignedPlayer) || group.includes(e.target)).length;
             const due=v.time>=area.next;
             if(due){
                 // Refill losses. Only draw a new size for a depleted pack,

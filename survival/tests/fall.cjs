@@ -27,47 +27,49 @@ function run(s,frames,input={}){
     for(let i=0;i<frames;i++)s.step({0:input});
 }
 
-test('落差按脚底高度结算一次，三米安全，十三米无盾致命',()=>{
-    for(const [height,hp] of [[3,100],[3.06,99],[6,70],[10,30],[13,0]]){
-        const s=game(),[p]=s.v.players;
+test('不同高度连续落地不扣血或护盾，不触发受伤事件',()=>{
+    const s=game(),[p,q]=s.v.players;
+    p.hp=1;q.shield=40;
+    for(const height of [3,6,13,45,65,120]){
         drop(p,height);
-        for(let i=0;i<120 && !p.grounded;i++){
-            assert.equal(p.hp,100,'着地前不受伤');
-            s.step();
-        }
-        assert(p.grounded && Math.abs(p.y)<.01);
-        assert.equal(p.hp,hp,height+' m');
-        if(!hp)assert(p.down>0 || p.respawn>0);
-        run(s,30);
-        assert.equal(p.hp,hp);
+        drop(q,height,18);
+        for(let i=0;i<240 && !p.grounded;i++)s.step();
+        assert(p.grounded&&q.grounded&&Math.abs(p.y)<.01);
+        assert.deepEqual([p.hp,q.hp,q.shield],[1,100,40]);
+        assert(!s.v.events.some(e=>e.type==='hurt'||e.text?.includes('坠落')));
     }
 });
 
-test('不同玩家分别消耗护盾，第二次跌落从新的起点计算',()=>{
-    const s=game(),[p,q]=s.v.players;
-    drop(p,10);
-    drop(q,6,18);
-    p.shield=20;
-    q.shield=40;
-    run(s,90);
-    assert.deepEqual([p.hp,p.shield,q.hp,q.shield],[50,0,100,10]);
-    drop(p,4);
-    run(s,60);
-    assert.deepEqual([p.hp,q.hp,q.shield],[40,100,10]);
+test('高空松钩、打空和普通着地均不受伤',()=>{
+    for(const catchWall of [true,false]){
+        const s=game(box(12,15,-46,6,30,1)),[p]=s.v.players;
+        drop(p,34);
+        while(p.y>9)s.step();
+        run(s,1,{actions:['hook'],pitch:.45,yaw:catchWall?0:Math.PI});
+        assert.equal(!!p.hook,catchWall);
+        run(s,16);
+        if(catchWall){
+            assert(p.vy>0&&p.hook);
+            run(s,1,{jump:true});
+        }
+        run(s,180);
+        assert(p.grounded);
+        assert.equal(p.hp,100);
+    }
 });
 
-test('着地前刚受攻击仍结算坠落伤害',()=>{
+test('着地前受攻击只扣攻击伤害',()=>{
     const s=game(),[p]=s.v.players;
-    drop(p,6);
+    drop(p,10);
     for(let i=0;i<60 && p.y>1;i++)s.step();
     assert(!p.grounded && p.y<=1);
     s.hurt(p,5);
     run(s,10);
     assert(p.grounded);
-    assert.equal(p.hp,65);
+    assert.equal(p.hp,95);
 });
 
-test('普通跳跃和连续下四米台阶安全，跳下六米平台计入腾空最高点',()=>{
+test('普通跳跃、连续下台阶、跳下六米平台均安全',()=>{
     const stairs=Array.from({length:20},(_,i)=>box(12,2-.1*i,-40-i,4,4-.2*i,1));
     const s=game(...stairs),[p]=s.v.players;
     drop(p,4.01);
@@ -86,7 +88,7 @@ test('普通跳跃和连续下四米台阶安全，跳下六米平台计入腾�
     ledge.step({0:{jump:true,f:1}});
     run(ledge,90,{f:1});
     assert(q.grounded && q.y<.01);
-    assert.equal(q.hp,58); // Apex 7.17 m above the landing.
+    assert.equal(q.hp,100);
 });
 
 test('实图冲出码头后联机预测不回核心，满盾落水直接阵亡，30 秒后在原岸边复活',()=>{

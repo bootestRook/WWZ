@@ -144,6 +144,12 @@ async function run(){
         });
         await page.addInitScript(()=>{
             window.draws=[];
+            const kb=navigator.keyboard;
+            if(kb?.lock){
+                const {lock,unlock}=kb;
+                kb.lock=async keys=>{await lock.call(kb,keys);window.lockedKeys=keys;};
+                kb.unlock=()=>{unlock.call(kb);window.lockedKeys=[];};
+            }
             const transfer=HTMLCanvasElement.prototype.transferControlToOffscreen;
             HTMLCanvasElement.prototype.transferControlToOffscreen=function(){
                 const make=createControls;
@@ -166,12 +172,26 @@ async function run(){
         });
         await shot('intro');await action('solo');
         await until(()=>document.fullscreenElement===document.documentElement);
+        await until(()=>!navigator.keyboard?.lock||window.lockedKeys?.join()==='Escape');
+        await action('advance');
+        // A held Escape must only leave character selection, even in fullscreen.
+        await page.keyboard.down('Escape');await page.keyboard.down('Escape');await page.keyboard.up('Escape');
+        await page.waitForSelector('#menu[data-page=map]:visible');
+        assert(await page.evaluate(()=>!!document.fullscreenElement));
         await key('F8');
-        await until(()=>!document.fullscreenElement);
+        await until(()=>!document.fullscreenElement&&!window.lockedKeys?.length);
         if(process.argv.includes('--weapons')){
             await weapons();
             return;
         }
+        await key('Escape');await page.waitForSelector('#menu[data-page=home]:visible');
+        await action('settings');await page.locator('#overlay input[name=fov]').focus();
+        await key('Escape');await page.waitForSelector('#overlay',{state:'hidden'});
+        assert(await page.locator('#menu[data-page=home]').isVisible());
+        await action('lan');await action('tab:join');
+        await page.locator('#menu input[name=code]').focus();
+        await key('Escape');await page.waitForSelector('#menu[data-page=home]:visible');
+        await action('solo');
         if(process.argv.includes('--surge'))await action('surge');
         await shot('map');
         await action('advance');await shot('hero');await action('start');
@@ -202,15 +222,49 @@ async function run(){
         await until(()=>sim.v.players[0].shop);
         await key('f');await page.locator('button[data-buy="3"]').click();
         await until(()=>sim.v.players[0].cash===80);await shot('shop');
-        await key('f');await wait(140);await key('m');
+        await key('Escape');await until(()=>!!document.pointerLockElement);
+        assert(await page.locator('#overlay').isHidden());
+        await key('m');
         await page.waitForSelector('#tactical:visible');
         assert.equal(await page.evaluate(()=>getComputedStyle(document.getElementById('tactical')).display),'flex');
-        await shot('tactical');await key('m');await wait(180);await key('Escape');
+        await shot('tactical');await key('Escape');
+        await until(()=>!!document.pointerLockElement);
+        assert(await page.locator('#tactical').isHidden()&&await page.locator('#overlay').isHidden());
+        await key('Escape');
         await button('#overlay','settings');
-        await page.locator('#overlay input[type=range]').first().focus();
+        const radar=page.locator('#combat canvas.radar');
+        const size=page.locator('#overlay input[name=radarScale]');
+        const transparency=page.locator('#overlay input[name=radarTransparency]');
+        const diameter=(await radar.boundingBox()).width;
+        assert.equal(await size.inputValue(),'1');
+        assert.equal(await transparency.inputValue(),'0.06');
+        await size.press('End');
+        await transparency.press('ArrowRight');
+        assert(Math.abs((await radar.boundingBox()).width-diameter*1.5)<1);
+        assert.equal(await radar.evaluate(el=>getComputedStyle(el).opacity),'0.93');
+        const prefs=await page.evaluate(()=>JSON.parse(localStorage.getItem('undertow.preferences')));
+        assert.equal(prefs.radarScale,1.5);
+        assert.equal(prefs.radarTransparency,.07);
+        if(process.env.SHOTS){await wait(180);await shot('settings');}
+        // A quarter turn puts east below the player. Only live contacts on this level are red.
+        assert.deepEqual(await page.evaluate(()=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=canvas.height=360;
+            const draw=createRadar(canvas,sim.world);
+            const enemies=[[20,0,0,0,90],[0,0,-20,2,180],[-20,-6,0,0,90],[0,0,20,0,0]];
+            draw({players:[],items:[]},{x:0,y:0,z:0,yaw:Math.PI/2},
+                actorData(enemies.map(([x,y,z,kind,hp])=>({x,y,z,kind,hp}))));
+            const ctx=canvas.getContext('2d');
+            return [[180,240],[240,180],[180,120],[120,180]].map(([x,y])=>{
+                const [r,g,b]=ctx.getImageData(x,y,1,1).data;
+                return r>220&&g<100&&b<100;
+            });
+        }),[true,true,false,false]);
+        await size.fill('1');await transparency.fill('0.06');
         await key('Escape');
         await page.waitForSelector('#overlay[data-panel=pause]:visible');
-        await button('#overlay','close');await wait(200);
+        await key('Escape');await until(()=>!!document.pointerLockElement);
+        assert(await page.locator('#overlay').isHidden());
         await key('t');await until(()=>sim.v.phase==='wave');
         await wait(520);await shot('wave');
         await page.mouse.down({button:'right'});
@@ -307,8 +361,15 @@ async function run(){
                 }
             }
         }
-        await key('Escape');await button('#overlay','quit');
-        await page.waitForSelector('#menu:visible');
+        if(!stress){
+            await key('t');await until(()=>sim.v.phase==='wave');
+            await breach();await page.waitForSelector('#overlay[data-panel=over]:visible');
+            await key('Escape');
+        }else{
+            await key('Escape');await button('#overlay','quit');
+        }
+        await page.waitForSelector('#menu[data-page=home]:visible');
+        assert(await page.locator('#overlay').isHidden());
         assert.deepEqual(errors,[]);console.log(channel,'offline browser OK');
     }finally{await browser.close();}
 }

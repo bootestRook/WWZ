@@ -61,13 +61,18 @@ function createAbilityEffects(emit,stamp,trail,roles){
         return [p.x+right*c-f*s,p.y+up*v+forward*h,p.z-right*s-f*c];
     }
     function cable(p,cam,self){
-        const {x,y,z}=p.hook,age=HOOK.cool-p.hookCd;
+        const {x,y,z}=p.hook||p.hookMiss,age=p.hookAge;
         const a=p.id===self?project(cam,-.63*tan(cam.fov*.5),-.61*tan(cam.fov*.5),.55):
             [p.x-.2*cos(p.yaw),p.y+1.31,p.z+.2*sin(p.yaw)];
         const dx=x-a[0],dy=y-a[1],dz=z-a[2],dist=hypot(dx,dy,dz);
         if(dist<.15)return;
-        const lead=min(1,(.4+age*550)/dist);
+        const lead=p.hookMiss?min(1,(age+.01)/.12,max(0,(HOOK.missTime-age)/.16)):min(1,(.4+age*550)/dist);
         const b=[a[0]+lead*dx,a[1]+lead*dy,a[2]+lead*dz];
+        if(p.hookMiss){
+            beam(a,b,.021,ice,.72,age<.12?-age*6:age*6);
+            spark(b,min(.46,.05+lead*dist*.02),amber,.84);
+            return;
+        }
         beam(a,b,.026,ice,.95,age*6);
         // Bias the contact out of the wall so its light survives the depth test.
         const d=min(.12/dist,lead);
@@ -332,7 +337,7 @@ function createAbilityEffects(emit,stamp,trail,roles){
     }
     function draw(v,cam,self,visible){
         const t=v.time;
-        for(const p of v.players)if(p.hook&&p.hp>0)cable(p,cam,self);
+        for(const p of v.players)if((p.hook||p.hookMiss)&&p.hp>0)cable(p,cam,self);
         for(const f of v.fields)storm(f,t,visible);
         for(let i=casts.length-1;i>=0;i--){
             const e=casts[i],age=t-e.t;

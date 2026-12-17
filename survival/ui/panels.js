@@ -44,6 +44,8 @@ function createPanels(root,send) {
                 ${range('fov','垂直视野',55,95,1)}
                 ${range('volume','主音量',0,1,.01)}
                 ${range('quality','渲染倍率',.5,1,.05)}
+                ${range('radarScale','小地图大小',.75,1.5,.05)}
+                ${range('radarTransparency','小地图透明度',0,1,.01)}
                 ${toggle('auto','动态分辨率')}
                 ${toggle('shake','镜头震动')}
             </div>
@@ -53,7 +55,7 @@ function createPanels(root,send) {
         const controls=[['WASD','移动'],['Shift','冲刺'],['空格','跳跃'],['左键','开火或挥棍'],['按住左键','电锯切割'],['右键','瞄准'],
             ['R','换弹'],['1 / 2 · 滚轮','主副切换'],['V','快速近战'],['Q','角色大招'],['E','职业技能'],['C','发射或松开钩锁'],
             ['G','使用医疗包'],['按住 F','搜索或救援'],['F','开关物资站'],['M','战术地图'],['T','提前就绪'],
-            ['Z / 中键','小队标记'],['P','性能数据'],['Esc','战场菜单']];
+            ['Z / 中键','小队标记'],['P','性能数据'],['Esc','返回 / 战场菜单']];
         return header(lan?'战场菜单':'已暂停',position())+`
             <div class="p-pause">
                 <nav>${lan?`<div class="p-live">${icon('alert')}联机对局仍在继续</div>`:''}

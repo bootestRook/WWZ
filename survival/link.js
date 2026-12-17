@@ -200,5 +200,5 @@ function createReplica(world,id){
         });
         return {v:{...v,time:Math.max(v.time,clock+.05),players},actors:b};
     }
-    return {receive,predict,visible,confirmed,get predictedPlayer(){return local;}};
+    return {receive,predict,visible,confirmed,trace,get predictedPlayer(){return local;}};
 }

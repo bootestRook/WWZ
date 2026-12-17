@@ -116,44 +116,69 @@ function streetGroups(s){
     }
     return groups;
 }
+// The sight, prediction and host all stop at the first solid, even on a miss.
+function aimHook(trace,p){
+    const c=Math.cos(p.pitch),dx=-Math.sin(p.yaw)*c,dy=Math.sin(p.pitch),dz=-Math.cos(p.yaw)*c;
+    const hit=trace.contact(p.x,p.y+1.66,p.z,dx,dy,dz,HOOK.range,false);
+    if(hit&&hit.distance>=2)return hit;
+    const distance=hit?.distance??HOOK.range;
+    return {index:-1,distance,point:[p.x+dx*distance,p.y+1.66+dy*distance,p.z+dz*distance]};
+}
 function fireHook(trace,p){
-    const c=Math.cos(p.pitch);
-    // Anchor to the same solids as the capsule. Bullets also hit cosmetic meshes.
-    const hit=trace.contact(p.x,p.y+1.66,p.z,-Math.sin(p.yaw)*c,Math.sin(p.pitch),
-        -Math.cos(p.yaw)*c,HOOK.range,false);
-    if(!hit||hit.distance<2||Math.abs(hit.normal[1])>.6)return;
-    const [x,y,z]=hit.point;
-    p.hook={x,y,z,index:hit.index,high:y>p.y+2.1};
-    p.hookCd=HOOK.cool;
+    const {point:[x,y,z],index,distance,normal}=aimHook(trace,p);
+    p.hookAge=0;
+    p.hookMiss=index<0?{x,y,z,distance}:null;
+    if(p.hookMiss)return;
+    const [nx,ny,nz]=normal,floor=ny>=Math.SQRT1_2;
+    p.hook={x,y,z,index,distance,floor};
+    if(Math.abs(ny)<Math.SQRT1_2&&y>p.y+2.1){
+        const len=Math.hypot(nx,nz);
+        p.hook.wall={x:nx/len||0,z:nz/len||0};
+    }
     p.hookFlight={x:0,z:0};
-    if(p.grounded)p.vy=4.5;
+    if(p.grounded&&(!floor||y>p.y+.2))p.vy=4.5;
+    else if(y>p.y+1.66&&p.vy<0)p.vy*=.25;
+}
+function arriveHook(trace,p){
+    const h=p.hook,x=h.x-p.x,z=h.z-p.z,r=Math.hypot(x,z);
+    const dy=h.y-p.y-1.66;
+    if(h.floor){
+        if(Math.hypot(r,h.y-p.y)>=.85)return;
+    }else if(Math.hypot(r,p.grounded?Math.max(0,dy):dy)>=1.25)return;
+    p.hook=null;
+    if(!h.wall)return;
+    // Keep sideways momentum when skimming a wall. Push off only along its normal.
+    const {x:nx,z:nz}=h.wall;
+    if(trace(h.x+nx*.5,h.y+1.35,h.z+nz*.5,-nx,0,-nz,1)<1){
+        const push=Math.max(0,4.5-p.vx*nx-p.vz*nz);
+        p.vx+=nx*push;p.vz+=nz*push;
+        p.vy=10.5;
+    }else{
+        // Reel over a lip. The capsule must still clear it.
+        p.hookFlight={x:-nx||0,z:-nz||0};
+        p.vy=12;
+    }
 }
 function swingSurvivor(motion,trace,p,input,dt){
     const h=p.hook;
     let speed=34;
     if(h){
-        const x=h.x-p.x,y=h.y-p.y-1.66,z=h.z-p.z,d=Math.hypot(x,y,z);
-        if(d<1.25){
-            // Reel over the lip when aiming high. The capsule must still clear it.
-            if(h.high){
-                const r=Math.max(.35,Math.hypot(x,z));
-                p.hookFlight={x:x/r,z:z/r};
-                p.vy=12;
-            }
+        const x=h.x-p.x,eye=h.y-p.y-1.66,z=h.z-p.z,line=Math.hypot(x,eye,z);
+        const hit=trace.pick(p.x,p.y+1.66,p.z,x/line,eye/line,z/line,line+.05);
+        if(hit?.index!==h.index||hit.distance<line-.05||line>HOOK.range+.001||p.hookAge>2.7){
+            // The anchor broke, the cable crossed a corner or the body got stuck.
             p.hook=null;
         }else{
-            const hit=trace.pick(p.x,p.y+1.66,p.z,x/d,y/d,z/d,d+.05);
-            if(hit?.index!==h.index||hit.distance<d-.05||HOOK.cool-p.hookCd>2.7){
-                // The anchor broke, the cable crossed a corner or the body got stuck.
-                p.hook=null;
-            }else{
-                // Add radial tension without resetting the tangential momentum.
-                const pull=78*dt/d;
-                p.vx+=x*pull;
-                p.vy+=y*pull;
-                p.vz+=z*pull;
-                speed=Math.min(speed,Math.sqrt(96*d+84));
-            }
+            // Aim and check occlusion from the eye, but bring the feet to walkable surfaces.
+            const y=h.floor?h.y-p.y:eye,d=h.floor?Math.hypot(x,y,z):line;
+            // Catch outward motion on a new line. Preserve lateral swing until the final approach.
+            const radial=(p.vx*x+p.vy*y+p.vz*z)/d;
+            const brake=Math.min(1,dt*Math.max(0,10-d));
+            const pull=(78*dt-Math.min(0,radial)+brake*radial)/d;
+            p.vx+=x*pull-p.vx*brake;
+            p.vy+=y*pull-p.vy*brake;
+            p.vz+=z*pull-p.vz*brake;
+            speed=Math.min(speed,Math.sqrt(96*d+(h.floor?0:84)));
         }
     }
     const f=input.f||0,r=input.r||0,c=Math.cos(p.yaw),s=Math.sin(p.yaw);
@@ -170,6 +195,11 @@ function swingSurvivor(motion,trace,p,input,dt){
     p.vx*=scale;p.vz*=scale;
     if(p.hook)p.vy*=scale;
     if(motion.integrate(p,dt,false))return true;
+    if(p.hook&&p.hookAge>0){
+        arriveHook(trace,p);
+        // A low obstacle can block the body while the line still clears it.
+        if(p.grounded&&p.hookAge>.1&&Math.hypot(p.vx,p.vz)<.5)p.hook=null;
+    }
     if(p.grounded&&!p.hook)p.hookFlight=null;
 }
 function moveSurvivor(motion,trace,p,input,dt){
@@ -180,10 +210,11 @@ function moveSurvivor(motion,trace,p,input,dt){
     const run=!!input.run&&!aim&&!input.fire&&!input.use;
     const speed=(aim?.64:input.use?.5:1);
     p.run=run&&!!(input.f||input.r);
-    p.hookCd=p.hookCd>dt+1e-8?p.hookCd-dt:0;
+    if(p.hook||p.hookMiss)p.hookAge+=dt;
+    if(p.hookMiss&&p.hookAge>=HOOK.missTime)p.hookMiss=null;
     const hook=input.actions?.includes('hook');
     if(p.hook&&(hook||input.jump))p.hook=null;
-    else if(hook&&!p.hookCd)fireHook(trace,p);
+    else if(hook)fireHook(trace,p);
     if(p.hookFlight)return swingSurvivor(motion,trace,p,input,dt);
     return motion.step(p,dt,(input.f||0)*speed,(input.r||0)*speed,run,!!input.jump,false);
 }
@@ -196,7 +227,7 @@ function createSession(world,options){
         return {id,name,hero,role,bot:!!bot,pitch:0,vx:0,vy:0,vz:0,grounded:false,hp:100,shield:0,down:0,respawn:0,pressure:0,
             cash:150,kills:0,heads:0,saves:0,med:1,skill:0,buff:0,gun,primary:gun,
             ammo:GUNS[gun].mag,stock:GUNS[gun].stock,reload:0,aim:false,ready:false,
-            hook:null,hookCd:0,hookFlight:null,interact:'',progress:0,shop:false,seq:0};
+            hook:null,hookAge:0,hookMiss:null,hookFlight:null,interact:'',progress:0,shop:false,seq:0};
     });
     const v={time:0,phase:'prep',wave:1,front:0,xl:false,left:0,gate:100,coreHit:-10,bank:0,kills:0,
         quota:0,sent:0,alive:0,cleared:0,difficulty,surge:!!options.surge,players,events:[],items:[],broken:[],
@@ -205,7 +236,7 @@ function createSession(world,options){
     const s={world,v,enemies:[],lanes:createLanes(),motion:createMotion(solids),
         trace:createTrace(solids,world.meshes),rand:()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),
         emit,kill,hurt,revive,clear,step,view:()=>v};
-    const hurtUntil=[],rescue=[],peak=[];
+    const hurtUntil=[],rescue=[];
     // Respawn retries do not change the next loot or wave rolls.
     let returnSeed=seed^0x51baf2d3;
     const returnRandom=()=>((returnSeed=Math.imul(1664525,returnSeed)+1013904223>>>0)/4294967296);
@@ -241,9 +272,9 @@ function createSession(world,options){
         emit({type:'hurt',pid:p.id,x:from?.x??p.x,y:from?.y??p.y,z:from?.z??p.z});
         if(!p.hp){
             p.down=22;p.aim=p.run=false;p.reload=0;p.vx=p.vy=p.vz=0;
-            p.hook=null;p.hookFlight=null;
+            p.hook=p.hookMiss=p.hookFlight=null;
             p.pressure=0;p.shop=false;p.interact='';p.progress=0;
-            peak[p.id]=rescue[p.id]=null;
+            rescue[p.id]=null;
             p.fireHeld=false;p.fireQueue=p.swing=0;
             // A last hit over open water must not leave an unreachable body.
             const depth=Math.max(1,p.y+12);
@@ -261,7 +292,6 @@ function createSession(world,options){
         emit({type:'note',text:p.name+' '+cause+'，'+p.respawn+' 秒后在附近复活'});
     }
     function revive(p,hp){
-        peak[p.id]=null;
         p.hp=hp;p.down=p.respawn=0;p.shield=0;p.aim=false;p.reload=0;
         hurtUntil[p.id]=v.time+3;
         emit({type:'heal',pid:p.id,x:p.x,y:p.y,z:p.z});
@@ -294,20 +324,9 @@ function createSession(world,options){
             q.x=p.x;q.y=y;q.z=p.z;
         }
         if(moveSurvivor(s.motion,s.trace,p,input,dt))return hurt(p,p.hp+p.shield,null,'water');
-        if(p.hook&&p.hookCd===HOOK.cool){
-            const {x,y,z}=p.hook;
-            emit({type:'hook',pid:p.id,x,y,z});
-        }
-        // Settle landings on the host only. Steps and slopes reset the peak.
-        if(!p.grounded){
-            peak[p.id]=Math.max(peak[p.id]??y,y,p.y);
-        }else if(peak[p.id]!=null){
-            const damage=Math.round((peak[p.id]-p.y-3)*10);
-            peak[p.id]=null;
-            if(damage>0){
-                hurt(p,damage,null,'fall');
-                emit({type:'note',pid:p.id,text:'坠落伤害 '+damage});
-            }
+        if(!p.hookAge&&(p.hook||p.hookMiss)){
+            const {x,y,z}=p.hook||p.hookMiss;
+            emit({type:'hook',pid:p.id,x,y,z,miss:!!p.hookMiss});
         }
     }
     function kill(p,e,head=false){

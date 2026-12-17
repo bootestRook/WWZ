@@ -1,7 +1,9 @@
 #combat{
     --paper:#fbfbef;--rescue:#74f3cf;--amber:#ffbb55;--hot:#ff775e;
     --surface:#08171eeb;--edge:clamp(14px,3vmin,48px);--floor:var(--edge);
-    --radar:clamp(124px,17.2vmin,208px);
+    --radar-base:clamp(124px,17.2vmin,208px);
+    --radar-limit:calc(100vw - 210px);
+    --radar:clamp(66px,var(--radar-base) * var(--radar-scale),var(--radar-limit));
     --num:"Bahnschrift","DIN Alternate","Arial Narrow",Arial,sans-serif;
     --caution:repeating-linear-gradient(-54deg,#08191e50 0 3px,transparent 3px 6px);
     position:absolute;inset:0;overflow:hidden;pointer-events:none;isolation:isolate;
@@ -54,7 +56,7 @@
     .ticks i{display:block;flex:0 0 4em;text-align:center;font-style:normal;position:relative}
     .ticks i:after{content:'';position:absolute;bottom:0;left:50%;width:2px;height:.55em;background:var(--paper)}
     .radar{position:absolute;top:calc(var(--edge) + 2.15em);right:var(--edge);border-radius:50%;
-        width:var(--radar);height:var(--radar);box-shadow:0 0 0 2px #05121cbe,0 3px 9px #00101f50;opacity:.94}
+        width:var(--radar);height:var(--radar);box-shadow:0 0 0 2px #05121cbe,0 3px 9px #00101f50;opacity:var(--radar-opacity)}
 
     .team,.loadout,.magazine,.abilities{position:absolute;bottom:var(--floor);left:var(--edge)}
     .team{bottom:calc(var(--floor) + 5.7em);display:grid;gap:.37em}
@@ -122,6 +124,8 @@
     .vitals-flash{position:absolute;inset:0;background:radial-gradient(ellipse at center,transparent 50%,#b722195e 81%,#a40900cb)}
     .reticle,.hit{position:absolute;inset:0;filter:drop-shadow(0 0 1px #111) drop-shadow(0 1px 1px #111b);color:#fffeef}
     .reticle:after{content:'';position:absolute;top:-1.5px;left:-1.5px;width:3px;height:3px;background:white;border-radius:50%}
+    .reticle.in-reach{color:#79e9ff}
+    .reticle.in-reach:after{box-shadow:0 0 0 1.5px currentColor}
     .reticle i,.hit i{position:absolute;left:-1px;bottom:0;width:2px;height:7px;background:currentColor;
         transform-origin:bottom;transform:rotate(var(--angle)) translateY(calc(0px - var(--gap)))}
     .reticle i:first-child,.hit i:first-child{--angle:0deg}
@@ -221,7 +225,7 @@
 }
 @media(max-height:505px),(max-width:490px){
     #combat{
-        --edge:8px;--radar:clamp(94px,25vmin,112px);
+        --edge:8px;--radar-base:clamp(94px,25vmin,112px);
         .mission{width:17em}
         .brief{gap:.4em;padding-right:.5em;height:3.5em}
         .wave{width:3.5em}
@@ -276,6 +280,7 @@
 }
 @media(max-height:565px) and (pointer:coarse){
     #combat{
+        --radar-limit:min(100vw - 210px,100vh - 232px);
         .team{bottom:auto;top:var(--edge);right:calc(var(--edge) + var(--radar) * 1.1 + 1em);left:auto}
         .telemetry{top:auto;bottom:162px;right:171px;font-size:10px}
         .heading,.hotkeys{display:none}
@@ -309,7 +314,7 @@
 }
 @media(max-height:354px) and (pointer:coarse){
     #combat{
-        --radar:88px;
+        --radar-base:88px;
         .magazine{bottom:150px}
         .ready{display:none}
         .brief{height:3.15em}

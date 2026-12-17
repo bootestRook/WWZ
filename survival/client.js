@@ -36,6 +36,11 @@ function setupFullscreen(notice){
     function start(){
         if(automatic&&document.fullscreenEnabled&&!document.fullscreenElement)setFullscreen(true);
     }
+    // Keep a short Escape press in the game. F8 still exits fullscreen.
+    if(navigator.keyboard?.lock)document.addEventListener('fullscreenchange',()=>{
+        if(document.fullscreenElement)navigator.keyboard.lock(['Escape']).catch(()=>{});
+        else navigator.keyboard.unlock();
+    });
     // The launcher permits immediate fullscreen. A normal tab needs a user gesture.
     navigator.permissions.query({name:'fullscreen',allowWithoutGesture:true})
         .then(p=>{if(p.state==='granted')start();}).catch(()=>{});
@@ -53,14 +58,20 @@ function setupFullscreen(notice){
 async function launch(){
     const city=element('city'), menu=element('menu'), root=element('combat'),overlay=element('overlay'),
         hands=element('hands'),pad=element('pad'),boot=element('boot'),signal=element('signal');
-    const settings=recall('preferences',{sensitivity:1,volume:.65,fov:70,auto:true,quality:1,shake:true});
+    const settings=recall('preferences',{sensitivity:1,volume:.65,fov:70,auto:true,quality:1,shake:true,
+        radarScale:1,radarTransparency:.06});
     const profile=recall('profile',{games:0,best:0,kills:0}),watch=element('watch');
     const model={screen:'home',mode:'solo',name:'幸存者',difficulty:0,bots:true,surge:false,role:0,hero:0,
         address:'',...recall('player',{}),room:null,id:0,busy:false,error:'',profile,sound:settings.volume>0};
     const music=createSound(),stats={fps:0,ms:0,w:0,h:0,ping:0,lan:false,visible:0,show:false};
     let toastTimer;
     const fullscreen=setupFullscreen(notice);
-    music.volume(settings.volume);music.mode('menu');
+    function applySettings(){
+        music.volume(settings.volume);
+        root.style.setProperty('--radar-scale',settings.radarScale);
+        root.style.setProperty('--radar-opacity',1-settings.radarTransparency);
+    }
+    applySettings();music.mode('menu');
     const unlock=()=>music.unlock();
     document.addEventListener('pointerdown',unlock,{once:true,capture:true});
     document.addEventListener('keydown',unlock,{once:true,capture:true});
@@ -192,7 +203,10 @@ async function launch(){
             if(model.room)return link.send(op,data);
         }else if(op==='back'){
             if(model.room&&model.screen==='hero'&&model.room.host===model.id)return link.send('back');
-            if(model.screen==='hero'&&!model.room)model.screen='map';
+            if(model.room||model.busy){
+                link.leave();
+                Object.assign(model,{room:null,id:0,busy:false,screen:'map'});
+            }else if(model.screen==='hero')model.screen='map';
             else return home();
         }else if(model.room){
             if(op==='start')controls.capture();
@@ -203,7 +217,7 @@ async function launch(){
     }
     function panelAction(op,data){
         if(op==='set'){
-            Object.assign(settings,data);saveLocal('preferences',settings);music.volume(settings.volume);
+            Object.assign(settings,data);saveLocal('preferences',settings);applySettings();
             return;
         }
         music.click();
@@ -219,26 +233,28 @@ async function launch(){
         }
     }
     function shortcut(key){
-        if(panel){
-            if(key==='escape'||(key==='interact'&&panel==='shop')){
-                if(!['over','disconnect'].includes(panel))panelAction('close');
-                return true;
-            }
-            return false;
+        if(key==='escape'){
+            if(panel)panelAction(panel==='over'||panel==='disconnect'?'quit':'close');
+            else if(inMap)closePanel(true);
+            else if(active())showPanel('pause');
+            else if(!playing()&&model.screen!=='home')menuAction('back');
+            else return false;
+            return true;
         }
-        if(!playing()){
-            if(key==='escape'&&model.screen!=='home'){menuAction('back');return true;}
-            return false;
+        if(panel){
+            if(key!=='interact'||panel!=='shop')return false;
+            panelAction('close');
+            return true;
         }
         if(!view)return false;
         if(inMap){
-            if(key==='escape'||key==='map')closePanel(true);
+            if(key==='map')closePanel(true);
             return true;
         }
         if(key==='next'&&following>=0){
             const living=view.players.filter(q=>q.hp>0);
             if(living.length)following=living[(living.findIndex(q=>q.id===following)+1)%living.length].id;
-        }else if(key==='pause'||key==='escape')showPanel('pause');
+        }else if(key==='pause')showPanel('pause');
         else if(key==='map'){
             inMap=true;pad.hidden=true;controls.release();map.open(view,player);
             if(local)music.mode('pause');
@@ -374,6 +390,10 @@ async function launch(){
             yaw:eyes.yaw,pitch:eyes.pitch+(settings.shake?impulse*Math.sin(now*.056):0),fov};
         stats.fov=2*Math.atan(Math.tan(fov*.5)*Math.max(1,1.18*innerHeight/innerWidth));
         stats.ping=link.ping;stats.actors=snapshot.actors;
+        if(active()&&current.hp>0&&!current.hook){
+            const target=aimHook((local||replica).trace,current);
+            if(target.index>=0)current.hookRange=target.distance;
+        }
         hud(view,current,events,ads,dt,stats);
         hands.hidden=target.hp<=0||inMap||over;
         if(!hands.hidden)cam.muzzle=drawHands(current,pause?0:dt,feedback,ads,dx,dy);

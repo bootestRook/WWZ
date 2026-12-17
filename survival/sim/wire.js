@@ -11,8 +11,8 @@ function actorData(enemies,buffer){
     for(let i=0;i<enemies.length;i++)writeActor(a,i*10,enemies[i]);
     return a;
 }
-// V13 adds the prone exit clip to normal runners and changes the city apertures.
-const FRAME_MAGIC=0x42535457;
+// V14 predicts chained hooks and carries missed casts in player snapshots.
+const FRAME_MAGIC=0x42535458;
 // Each record starts with 7 bytes: kind + presence bits, x, z, yaw, scale.
 // Ground runners usually have consecutive IDs and no damage or animation.
 // Only the preceding ID *in this packet* is used. No prior frame is needed.
