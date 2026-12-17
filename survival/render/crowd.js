@@ -2,10 +2,15 @@
 // poses, so neither foot phase nor the position of a reaching hand changes.
 function createBattleDraw(device,view,lighting){
     const {sin,cos,atan2,acos,hypot,PI,min,max,abs}=Math;
-    const runFrames=16, idle=16, strike=17, climb=18, vault=20, death=21, last=28;
+    const runFrames=16, idle=16, strike=17, climb=18, vault=20, death=21;
+    const land=29, stagger=30, support=31, special=32;
     const base=createInfectedMeshes().map(pose=>Array.from({length:runFrames},(_,i)=>pose(i/runFrames)));
-    const styles=[0,1,2,2,1,2,1,0];
-    const jerseys=['','','','#dc8618','#263348','#873428','#728f44','#844163'];
+    // Three street outfits, then one mesh per special. The final slot is
+    // the wounded shield carrier. It shares the same skeleton and gait.
+    const brokenShield=10;
+    const styles=[0,1,2,2,1,2,1,0,2,2,2];
+    const jerseys=['','','','#ab6929','#26303c','#66372d','#545f39','#5d4149',
+        '#50342c','#354247','#354247'];
     const rigs=base.map(poses=>poses[0].rig);
     function center(v,index,n){
         let x=0,y=0,z=0;
@@ -51,15 +56,41 @@ function createBattleDraw(device,view,lighting){
     // The two falls share the planted idle pose. Save the key angles of the
     // knees, hips, landing and rest in each direction in the same eight slots.
     const falls=[.34,.56,.74,.91];
-    function articulate(v,frame,{pairs,jacket,head},turn,fall,direction,style){
+    // Pitches are measured from vertical. Lead and trailing arms each get
+    // an upper/lower joint angle. Hip compression keeps the soles planted.
+    const shared=[
+        {pitch:.73,sink:.207,arms:[-.52,-1.37,.58,-.26],spread:.15},
+        {pitch:.11,sink:.088,arms:[-1.13,-2.47,.44,-.32],spread:.18,twist:-.28},
+        {pitch:.84,sink:.248,arms:[-1.18,-1.89,-1.26,-1.97],spread:.042}
+    ];
+    const inhale={pitch:.01,sink:.01,arms:[.52,-.64,.27,-.64],spread:.163};
+    const call=[
+        {pitch:.64,sink:.134,arms:[-.45,-2.42,-.66,-2.46],spread:.074,inward:.16},
+        {pitch:-.129,arms:[-1.4,-2.24,-1.16,-2.17],spread:.21,inward:-.084}
+    ];
+    const leap=[
+        {pitch:.86,sink:.293,arms:[.74,-.65,.92,-.48],spread:.118},
+        {pitch:1.01,arms:[-2.07,-2.16,-1.77,-2.21],spread:.107,air:true}
+    ];
+    const charge=[
+        {pitch:.78,sink:.14,arms:[-.92,-2.54,.68,-.58],spread:.084,twist:.22},
+        // Derive eight advancing poses from alternate frames of the run.
+        ...Array.from({length:8},(_,i)=>({pitch:.757,arms:[-.98,-2.57,.13+.59*cos(i*PI/4),-1.34],
+            spread:.067,inward:.135,twist:.204,stride:2*i}))
+    ];
+    const spit=[inhale,{pitch:.774,sink:.036,arms:[.54,-.13,.41,-.72],spread:.107}];
+    // Append only the clips each variant can play to its own vertex block.
+    const moves=[[],call,leap,charge,spit,[],call,[]];
+    function articulate(v,frame,{pairs,jacket,head},turn,fall,direction,style,pose){
         const ladder=frame===climb||frame===climb+1;
         const tucked=frame===vault,lunge=frame===strike;
         const drop=min(1,1.42*fall*fall),slack=drop*drop;
+        if(pose?.sink)for(let i=1;i<v.length;i+=3)v[i]-=pose.sink;
         const hip=ring(v,jacket,1),face=ring(v,head,8);
         const lean=atan2(hip[2]-face[2],face[1]-hip[1]);
-        const crouch=lunge?.59:tucked?.51:ladder?.32:.38;
+        const crouch=pose?pose.pitch:lunge?.59:tucked?.51:ladder?.32:.38;
         const tilt=lean-crouch+drop*(crouch+direction*PI/2);
-        const twist=turn*(lunge?.22:ladder?.105*(frame===climb?1:-1):.046);
+        const twist=turn*(pose?.twist??(lunge?.22:ladder?.105*(frame===climb?1:-1):.046));
         // Whole upper body, including attached clothing. Keep the hips at the
         // original simulation anchor as the lead shoulder reaches forwards.
         bend(v,pairs[0][2].start,pairs[1][0].start,hip,hip,tilt,twist);
@@ -69,29 +100,30 @@ function createBattleDraw(device,view,lighting){
             const lead=side===turn,shoulder=ring(v,arm,2);
             // Angles run from down towards local +Z. Reach with one hand
             // first, lagging the opposite elbow behind the rotating chest.
-            const upper=ladder?(high?-2.73:-1.04):tucked?-.51+side*.63:
+            const upper=pose?pose.arms[lead?0:2]:ladder?(high?-2.73:-1.04):tucked?-.51+side*.63:
                 lunge?(lead?-1.42:-.91):lead?-.51:-.09;
-            const fore=ladder?(high?-2.51:-2.53):tucked?-1.28+side*.53:
+            const fore=pose?pose.arms[lead?1:3]:ladder?(high?-2.51:-2.53):tucked?-1.28+side*.53:
                 lunge?(lead?-1.88:-1.59):lead?-1.32:-.79;
             const a=upper*(1-drop)+(-direction*1.44+.08*side)*drop;
             const b=fore*(1-drop)+(-direction*1.67+side*.28)*drop;
             const reach=slack*(lead?(style===2?.235:.125):.039);
-            const spread=(ladder?.055:lunge?.059:tucked?.145:.077)+reach;
-            const span=sqrtLength(.29,reach);
+            const spread=(pose?pose.spread:ladder?.055:lunge?.059:tucked?.145:.077)+reach;
+            const span=sqrtLength(.29,pose?spread:reach);
             const elbow=[shoulder[0]+side*spread,shoulder[1]-span*cos(a),shoulder[2]+span*sin(a)];
-            const inward=high?.008:lunge?(lead?.083:.073):.031;
+            const inward=pose?.inward??(high?.008:lunge?(lead?.083:.073):.031);
             const hand=drop*(lead?.233:style===1?-.102:.119);
-            const forearm=sqrtLength(.256,hand);
+            const forearm=sqrtLength(.256,pose?inward:hand);
             const wrist=[elbow[0]+side*(hand-inward),elbow[1]-forearm*cos(b),elbow[2]+forearm*sin(b)];
             limb(v,arm,2,10,16,s?jacket.start:pairs[1][0].start,elbow,wrist);
+            if(pose?.stride!==undefined)continue;
 
             // Use the same sole anchors at both ends of the lunge. During a
             // climb only the trailing foot lifts. A vault tucks both knees.
             const root=ring(v,leg,1),sole=ring(v,boot,0);
             const toe=boot.start*3,heel=toe+3*boot.n/2;
             const angle=atan2(v[heel+1]-v[toe+1],v[heel+2]-v[toe+2]);
-            const h=ladder&&!high?.411:tucked?.34+side*.109:.085;
-            const z=ladder?(high?-.028:-.209):tucked?side*.042:lead?-.192:.148;
+            const h=pose?.air?(lead?.49:.36):ladder&&!high?.411:tucked?.34+side*.109:.085;
+            const z=pose?.air?(lead?.37:.681):ladder?(high?-.028:-.209):tucked?side*.042:lead?-.192:.148;
             const dy=root[1]-h,dz=z-root[2],axis=atan2(dz,dy);
             const flex=acos(min(1,hypot(dy,dz)/.87))+.22*sin(PI*fall);
             const rest=-direction*(direction<0?1.447:1.509);
@@ -101,7 +133,7 @@ function createBattleDraw(device,view,lighting){
             const knee=[root[0]+side*(.068+.053*slack),root[1]-.435*cos(thigh),root[2]+.435*sin(thigh)];
             const ankle=[side*(.157+(lead?.145:.012)*slack),knee[1]-.435*cos(shin),knee[2]+.435*sin(shin)];
             limb(v,leg,1,7,15,boot.start,knee,ankle);
-            const foot=(direction<0?-2.35:1.32)*drop-(ladder&&!high?.57:tucked?.68:0);
+            const foot=(direction<0?-2.35:1.32)*drop-(pose?.air?1:ladder&&!high?.57:tucked?.68:0);
             const base=[ankle[0],ankle[1]-.085*cos(foot)+.045*sin(foot),ankle[2]-.085*sin(foot)-.045*cos(foot)];
             bend(v,boot.start,arm.start,sole,base,angle+foot);
         }
@@ -110,7 +142,7 @@ function createBattleDraw(device,view,lighting){
 
     // Use the animated cross-sections as local frames. A hood follows head
     // roll while a strap or growth on the chest follows torso rotation.
-    function decorate(mesh,kind,{pairs,jacket,head},lod){
+    function decorate(mesh,kind,{pairs,jacket,head},lod,guard){
         const {v,i,c}=mesh;
         function anchor(part,row){
             const f=part.start+row*part.n;
@@ -152,7 +184,7 @@ function createBattleDraw(device,view,lighting){
             for(const s of [-1,1]){
                 shell(12,[[-.16,.046],[-.14,.069],[-.119,.077],[-.074,.077],[-.061,.079],
                     [.105,.078],[.13,.078],[.169,.077],[.196,.061],[.207,.036],[.225,.034]],
-                    ([y,r],x,z)=>chest(s*(.14+.08*y)+x*r,y,.126+z*r),
+                    ([y,r],x,z)=>chest(s*(.161+.19*y)+x*r,1.38*y,.126+z*r),
                     ['#322e2b','#514039','#9a4827','#392e2d','#ad4826','#dfc183','#a44323','#79351b','#51362c','#322e2b']);
                 shell(12,[[.059,.03],[.079,.044],[.101,.041],[.121,.03]],
                     ([d,r],x,z)=>face(s*.058+r*x,-.084+r*z,-d),
@@ -197,7 +229,7 @@ function createBattleDraw(device,view,lighting){
                 const pad=anchor(pairs[s<0?0:1][2],3);
                 shell(12,[[-.092,.058],[-.08,.094],[.002,.119],[.012,.121],
                     [.031,.116],[.056,.112],[.089,.092],[.112,.052],[.119,.024]],
-                    ([y,r],x,z)=>pad(x*r*.94+s*.007,-y-.012-.028*s*x,-z*r*1.054),
+                    ([y,r],x,z)=>pad(x*r*1.12+s*.009,-y*1.15-.012-.031*s*x,-z*r*1.16),
                     ['#221c1b','#412b27','#191919','#d88738','#4a322a','#573b32','#372f2a','#2d2523']);
                 shell(8,[[-.252,.02,-.051],[-.226,.029,-.08],[-.198,.03,-.105],[-.146,.026,-.119],
                     [-.046,.026,-.113],[.047,.024,-.086],[.071,.02,-.049]],
@@ -217,49 +249,181 @@ function createBattleDraw(device,view,lighting){
             // Asymmetrical clusters rooted at the sternum and shoulder blades.
             const pods=[[-.127,.047,-.068,.091],[.108,-.042,-.098,.078],[-.011,-.084,-.114,.047],
                 [.132,.032,.095,.103],[.018,.065,.122,.085],[-.113,-.031,.121,.073],
-                [.084,-.118,.118,.076],[-.183,.036,.068,.062],[.187,.076,.005,.058]];
+                [.084,-.118,.118,.076],[-.183,.036,.068,.085],[.194,.096,.005,.113]];
             pods.forEach(([cx,cy,cz,r],j)=>{
                 shell(9,[[-1,.35],[-.74,.75],[-.27,.98],[.26,.91],[.73,.68],[.96,.42],[1.03,.21]],
                     ([h,w],x,z,u,k)=>{
                         const scale=r*w*(1+.198*sin(k*7.4+j+u*.77));
                         return chest(cx+x*scale+h*r*.47*sin(j+1),cy+h*r*1.16,cz+z*scale+h*cz*.37);
-                    },['#543727','#565328','#657634',j%3?'#86973a':'#9bae45','#c0c262','#d5b573']);
+                    },['#472727','#3e3925','#515d30',j%3?'#737838':'#88904a','#a7ab59','#b99c69']);
             });
         }else if(kind===5){
             // Hooked dorsal growths, each curving outward from its own root.
             for(const s of [-1,1]){
                 for(let j=0;j<3;j++){
-                    const length=[.269,.193,.159][j]+s*(.013-.021*j);
+                    const length=[.357,.239,.163][j]+s*(.013-.021*j);
                     shell(9,[[0,.046],[.13,.057],[.31,.046],[.46,.034],[.61,.024],[.84,.012],[1,.003]],
                         ([u,r],x,z)=>chest(s*(.082+j*.041+u*u*.063)+x*r,
                             .011-.017*j+length*u,.101-.034*j+u*(.212-.096*u)+z*r),
-                        ['#492733','#743148','#944059','#af6c78','#c9a897','#e2d2b2']);
+                        ['#39292a','#5c3334','#804442','#986259','#c2aa92','#dfceac']);
                 }
                 const elbow=anchor(pairs[s<0?0:1][2],10);
                 shell(9,[[-.083,.024],[-.043,.06],[.005,.069],[.054,.049],[.113,.008]],
                     ([y,r],x,z)=>elbow(.029*s+x*r,y,z*r-.016-y*.38),
-                    ['#703049','#98445c','#b4526a','#d7898b']);
+                    ['#552d34','#763733','#954843','#bd796c']);
+            }
+        }else if(kind===6){
+            // One distended abdomen, not a uniform scatter of pustules.
+            // The amber sacs break through darker folds on one flank.
+            shell(24,[[-.53,.102],[-.51,.17],[-.45,.269],[-.35,.305],[-.26,.319],
+                [-.16,.292],[-.08,.238],[-.025,.179],[.012,.061]],
+                ([y,r],x,z,j,k)=>{
+                    const fold=.98+.079*sin(k*1.31+.46*j)+.052*sin(k*2.62-j*.3);
+                    return chest(x*r*fold-.04*(y+.53),y+.052*x+.023*sin(j+k*1.31),
+                        .047+z*r*fold*.9-r*.64);
+                },['#291f1f','#422125','#572623','#632d22','#482425','#592d27','#452421','#302422']);
+            const sacs=[[-.144,-.22,-.377,.125],[.068,-.321,-.392,.113],[-.071,-.394,-.33,.056],
+                [.194,-.171,-.362,.077],[-.018,-.112,-.354,.042],[-.257,.072,.031,.136],
+                [-.154,.167,.082,.095],[-.103,.048,.164,.117],[.045,-.078,.147,.077],
+                [.097,-.202,.146,.117],[-.076,-.27,.136,.092],[.195,-.33,.059,.067],
+                [.027,-.037,-.28,.045],[-.221,-.28,-.295,.049],[.135,-.146,-.325,.039]];
+            for(const [index,[cx,cy,cz,r]] of sacs.entries()){
+                const d=cz<0?-1:1,fold=sin(23*cy);
+                shell(12,[[-.67,.65],[-.1,.98],[.17,1],[.38,.92],[.57,.79],[.8,.55],[.92,.24]],
+                    ([h,w],x,z,j,k)=>{
+                        const organic=r*w*(1+.145*sin(k*1.57+.26*j+cy*7));
+                        return chest(cx+organic*(x+.22*z*fold),cy-d*(1+.23*fold)*organic*z,
+                            cz+d*r*h+.017*x+.085*r*sin(2.1*k+fold));
+                    },index%3===2?['#271519','#4c2420','#622c22','#a04924','#d17c3c','#ea9e47']:
+                        ['#361e1d','#752d21','#391b1a','#c75121','#fb8628','#ffd670']);
+            }
+            // Stretched tissue wraps around the sacs rather than following
+            // the horizontal rings of the abdomen.
+            for(const [cx,cy,ex,ey,bow,width,depth] of [
+                [-.19,-.01,.08,-.479,-.048,.043,.284],[.07,.017,.161,-.432,.066,.064,.209],
+                [-.211,-.077,-.113,-.456,-.091,.066,.173],[.193,.03,-.117,-.467,.045,.037,.279],
+                [-.086,.012,.033,-.452,.014,.013,.296],[.141,.023,.01,-.458,.098,.014,.274],
+                [.167,-.017,.238,-.346,.086,.043,.131],[-.14,.18,.182,-.331,-.097,.014,-.281]]){
+                shell(7,[[0,.74],[.18,1],[.36,.56],[.53,.95],[.72,.53],[.88,.86],[1,.21]],
+                    ([u,r],x,z)=>{
+                        const t=sin(PI*u);
+                        return chest(cx+(ex-cx)*u+bow*t+x*r*width,cy+(ey-cy)*u+.03*x,
+                            (depth>0?-.093-.16*u:.016)-depth*t+z*r*.026);
+                    },['#351a19','#5e2e28','#402226','#842e21','#2f1719','#512420'],width<.03);
+            }
+        }else if(kind===7){
+            // The chipped shoulder root survives the break. Its centre
+            // moves with the upper arm, even on a fall.
+            const arm=pairs[1][2],pad=anchor(arm,3);
+            shell(14,[[-.078,.06],[-.052,.093],[.028,.131],[.094,.105],[.131,.047]],
+                ([y,r],x,z,j,k)=>pad(.017+x*r,-y-.017-.045*x-.028*sin(k*2.24),-z*r),
+                ['#382223','#49292b','#5d6362','#87928a']);
+            for(const [px,py,extent] of [[.011,-.088,.08],[.083,-.048,.127],[.097,.051,.063]]){
+                shell(8,[[0,.054],[.35,.056],[.71,.047],[.87,.023],[1,.015]],
+                    ([u,r],x,z,j,k)=>pad(px+x*r+.04*u,py-r*z-.029*u,
+                        .035+extent*u+.016*sin(k*1.571+py)),
+                    ['#3e2826','#862e27','#6b5146','#b29375']);
+            }
+            if(!guard)return;
+            // Tendons between overlapping sheets of bone stay visible
+            // through the broken edges. Keep the jaw above the plates.
+            shell(14,[[-.392,.125],[-.322,.199],[-.174,.247],[-.085,.275],[.042,.184],[.083,.091]],
+                ([y,w],x,z,j,k)=>chest(.069+.944*w*x,y+.112*x,-.149+.112*z+.023*sin(k*2.24+j)),
+                ['#3c1e1c','#562929','#752e25','#542725','#3c2321']);
+            const edge=[[-1,-.13],[-.71,-.24],[-.49,-.54],[-.27,-.56],[-.23,-.85],[.21,-.6],
+                [.32,-.71],[.67,-.32],[.86,-.42],[.94,.21],[.57,.95],[.18,.74],[.02,.85],
+                [-.33,.52],[-.49,.55],[-.64,.24]];
+            for(const [cx,cy,depth,w,h,angle] of [
+                [.212,-.153,.25,.209,.123,1.14],[-.009,-.205,.27,.229,.142,.74],
+                [.046,-.023,.29,.249,.103,.32],[.098,-.239,.304,.258,.114,1.16],
+                [.074,-.091,.342,.313,.149,.65],[.261,.012,.315,.161,.117,1.18]]){
+                shell(16,[[-.094,.53],[-.037,.91],[-.019,.99],[-.008,1],[.006,.94],[.041,.66],[.065,.105]],
+                    ([d,r],x,z,j,k)=>{
+                        const chip=sin(6*angle+2.6*k);
+                        const u=edge[k][0]*w*r,v=edge[k][1]*h*r+.011*chip*r;
+                        const a=cx+cos(angle)*u-sin(angle)*v;
+                        return chest(a,cy+sin(angle)*u+cos(angle)*v,
+                            -depth-d+.074*x*x*r+.017*chip*r+.055*z*r+.36*a*a);
+                    },['#322929','#405155','#c5c7ae','#8c9e9d','#4d6870','#7d9190']);
+            }
+            for(const [cx,cy,cz,rx,ry,rz] of [
+                [.266,.012,-.189,.111,.161,-.086],[.292,-.042,-.164,.085,.06,-.117],
+                [.256,-.094,-.218,.144,.071,-.081],[-.05,-.259,-.29,-.082,-.152,-.07],
+                [.08,-.234,-.329,.025,-.137,-.086],[-.066,-.102,-.29,-.11,-.03,-.09]]){
+                shell(8,[[0,.058],[.26,.067],[.43,.048],[.68,.031],[.91,.01],[1,.002]],
+                    ([u,r],x,z)=>chest(cx+x*r+rx*u,cy+.81*r*z+ry*u*u,cz+rz*u),
+                    ['#412429','#704039','#6a706b','#a6a894','#d1c09f']);
             }
         }
     }
 
-    function bake(index,frame){
-        const style=styles[index],kind=max(0,index-2),body=rigs[style];
-        const ref=base[style][frame<runFrames?frame:3];
+    function bake(index,frame,pose){
+        const style=styles[index],kind=index===brokenShield?7:max(0,index-2),body=rigs[style];
+        const ref=base[style][frame<runFrames?frame:pose?.stride??3];
         const mesh={v:ref.v.slice(),i:kind?ref.i.slice():ref.i,c:kind?ref.c.slice():ref.c},v=mesh.v;
         const turn=style===1?1:-1;
-        const fall=frame<death?0:falls[(frame-death)%4],direction=frame<death+4?-1:1;
-        if(frame>=idle)articulate(v,frame,body,turn,fall,direction,style);
+        const fall=frame>=death&&frame<land?falls[(frame-death)%4]:0,direction=frame<death+4?-1:1;
+        if(frame>=idle)articulate(v,frame,body,turn,fall,direction,style,pose);
         if(kind){
+            // A heavy runner carries the foot lower on the forward swing.
+            // Rotate about each hip, keeping both bone lengths and the sole
+            // at its original contact point on planted frames.
+            if(kind>=6 && frame<runFrames){
+                for(const [leg,boot,arm] of body.pairs){
+                    const hip=ring(v,leg,1),knee=ring(v,leg,7);
+                    const lower=max(0,(knee[1]-.549)*1.95);
+                    if(lower)bend(v,leg.start,arm.start,hip,hip,-lower);
+                }
+            }
             if(frame===0){
                 const fabric=['#c5bba6','#578885','#b46134'][style];
-                for(let j=0;j<mesh.c.length;j++)if(mesh.c[j]===fabric)mesh.c[j]=jerseys[index];
+                // Stains are baked onto the garment once. Ragged hems and
+                // the darker streak under the collar follow the posed cloth.
+                const {jacket}=body;
+                for(let j=0;j<mesh.c.length;j++){
+                    const vertex=mesh.i[j*3],shirt=mesh.c[j]===fabric;
+                    if(shirt)mesh.c[j]=jerseys[index];
+                    if(vertex<jacket.start||vertex>=jacket.end)continue;
+                    const uv=(vertex-jacket.start)/jacket.n,row=Math.floor(uv);
+                    const a=(uv-row)*2*PI,rag=sin(a*7+kind)+.62*sin(a*13+row*.37);
+                    const streak=cos(a-.13*row+1.4+kind*.21);
+                    if(row<2+1.38*rag)mesh.c[j]=rag>1.1?'#423431':'#392e2a';
+                    if(row>4&&row>12.6-3.3*rag-5*streak&&streak>.8)
+                        mesh.c[j]=rag>.27?'#532522':'#412322';
+                }
                 mesh.decorLod={i:[],c:[]};
             }
-            decorate(mesh,kind,body,mesh.decorLod);
-            for(let i=0;i<v.length;i+=3)v[i]*=kind===3?1.3:kind===5?.92:1;
+            if(kind===6){
+                // Spread both elbows around the swollen abdomen, carrying
+                // the palm and all five fingers with the same offset.
+                for(let s=0;s<2;s++){
+                    const arm=body.pairs[s][2],end=s?body.jacket.start:body.pairs[1][0].start;
+                    for(let i=arm.start;i<end;i++){
+                        const row=Math.floor((i-arm.start)/arm.n);
+                        v[i*3]+=(s*2-1)*min(.159,.051+.014*row);
+                    }
+                }
+            }else if(kind===7 && index!==brokenShield && frame<=strike){
+                // Brace the right forearm behind the plates. The other arm
+                // stays free to swing. Both hands are needed for a mantle.
+                const arm=body.pairs[1][2],shoulder=ring(v,arm,2);
+                const [x,y,z]=shoulder;
+                limb(v,arm,2,10,16,body.jacket.start,[x+.03,y-.21,z-.175],[x-.192,y-.209,z-.119]);
+            }
+            decorate(mesh,kind,body,mesh.decorLod,index!==brokenShield);
+            if(kind===6 && frame>=special){
+                // Inflate the membrane and its attached sacs around the ribs.
+                // The arms, spine and feet keep their separate joint tracks.
+                const [x,,z]=ring(v,body.jacket,7),growth=frame===special?.06:.28;
+                for(let i=ref.v.length;i<v.length;i+=3){
+                    v[i]+=growth*(v[i]-x);
+                    v[i+2]+=growth*(v[i+2]-z);
+                }
+            }
+            const width=kind===2?.89:kind===3?1.3:kind===5?.92:kind===7?1.15:1;
+            if(width!==1)for(let i=0;i<v.length;i+=3)v[i]*=width;
         }
-        if(frame>=death){
+        if(fall){
             // Contact progresses from the planted sole to the knee and
             // finally the rib cage. Compress cloth and loose gear near the
             // floor without collapsing triangles or floating the body.
@@ -279,14 +443,16 @@ function createBattleDraw(device,view,lighting){
     }
     function* skins(){
         for(const [index,style] of styles.entries()){
-            const frames=Array.from({length:last+1},(_,f)=>bake(index,f));
+            const extra=moves[min(7,max(0,index-2))];
+            const frames=Array.from({length:special+extra.length},(_,f)=>
+                bake(index,f,f<special?shared[f-land]:extra[f-special]));
             yield {frames,style,base:base[style][0],shirt:jerseys[index]};
         }
     }
     const batch=createInfectedBatch(device,view,lighting,skins());
     const {models}=batch,preview=createPreviewDraw(batch);
     const palette=['#889eb8','#bd9d8b','#87afad','#b6afa1','#bfb9b6','#aca09e','#c6b798','#8a8b8c'].map(packed);
-    // Per actor: ID, clock, XYZ, stride phase, pace, climb, yaw, LOD,
+    // Per actor: ID, clock, XYZ, stride phase, pace, last action, yaw, LOD,
     // arm tuck, sine and cosine. Keep full clock precision on long runs.
     const history=new Float64Array(32768*13),fallen=[];
     // Angular impulse, shoulder twist and recovery time in catalogue order.
@@ -352,7 +518,7 @@ function createBattleDraw(device,view,lighting){
         }
         for(const [id,r] of impacts)if(now-r.t>6)impacts.delete(id);
         while(fallen.length>192||fallen.length&&now-fallen[0].t>7)fallen.shift();
-        function add(id,x,y,z,yaw,kind,scale,hit,attack,age,impact){
+        function add(id,x,y,z,yaw,kind,scale,hit,attack,age,impact,hp){
             const dead=age>=0,dx=x-cam.x,dy=y+.85-cam.y,dz=z-cam.z;
             const range=dx*dx+dy*dy+dz*dz;
             if(range>320*320||!visible(x,y+.81*scale,z,(dead?2:1.5)*scale,0))return;
@@ -372,7 +538,7 @@ function createBattleDraw(device,view,lighting){
                 if(range<20*20){
                     const cell=(Math.floor(x*.5)&31)+32*(Math.floor(z*.5)&31);
                     nextDensity[cell]++;
-                    // The five special outfits carry rigid arm attachments.
+                    // Special outfits carry rigid arm attachments.
                     const pinch=kind?0:min(1,max(0,(density[cell]-3)*.2));
                     history[h+10]+=min(1,dt*8)*(pinch-history[h+10]);
                 }else history[h+10]=0;
@@ -387,8 +553,6 @@ function createBattleDraw(device,view,lighting){
                         history[h+5]=phase-Math.floor(phase);
                     }
                     history[h+6]+=min(1,dt*10)*(min(1,distance/(dt*2))-history[h+6]);
-                    const climbing=y>.1&&(abs(my)>dt*1.6||(y<3.5&&abs(z+90.84)<3.5&&abs(x)<10));
-                    history[h+7]+=min(1,dt*14)*(Number(climbing)-history[h+7]);
                     if(yaw!==history[h+8]){
                         const delta=yaw-history[h+8],d=delta-2*PI*Math.round(delta/(2*PI));
                         const angle=warp||abs(d)<.005?yaw:history[h+8]+min(1,dt*22)*d;
@@ -397,7 +561,7 @@ function createBattleDraw(device,view,lighting){
                 }
                 history[h+1]=now;history[h+2]=x;history[h+3]=y;history[h+4]=z;
             }
-            const style=kind?kind+2:hash%3;
+            const style=kind===7&&(dead||hp<=v.infectedHp[7]*.55)?brokenShield:kind?kind+2:hash%3;
             const lodRange=range*(.94+.12*(hash&255)/255)/(scale*scale);
             // Separate enter/leave thresholds keep small camera movements
             // near a boundary from swapping silhouettes on every frame.
@@ -453,29 +617,71 @@ function createBattleDraw(device,view,lighting){
                 shadow=max(0,min(1,7-age));
                 y-=(1-shadow)*.8*scale;
                 if(t>.65)shadow=-shadow;
+            }else if(attack>=1){
+                // A host action is a clip number plus normalized time. It also
+                // works on a balcony or a player-built wall, on every LOD.
+                const action=attack|0,t=attack-action;
+                weight=1;shadow=1;
+                if(action===1){
+                    a=climb;b=climb+1;fraction=.5-.5*cos(2*PI*t);shadow=0;
+                }else if(action===2){
+                    if(t<.45){
+                        a=climb+(hash&1);b=vault;fraction=t/.45;
+                    }else if(t<.88){
+                        a=vault;b=land;fraction=(t-.45)/.43;
+                    }else{
+                        a=land;fraction=(t-.88)/.12;
+                    }
+                    shadow=max(0,min(1,(t-.74)/.16));
+                }else if(action===3){
+                    if(t<.3){b=special;fraction=t/.3;}
+                    else{
+                        a=special;b=special+1;
+                        fraction=t<.65?(t-.3)/.35:.96+.04*cos((t-.65)*PI*14);
+                    }
+                }else if(action===4){
+                    if(t<.28){b=special;fraction=t/.28;}
+                    else if(t<.74){
+                        a=special;b=special+1;fraction=min(1,(t-.28)/.16);
+                    }else if(t<.9){
+                        a=special+1;b=land;fraction=(t-.74)/.16;
+                    }else{
+                        a=land;fraction=(t-.9)/.1;
+                    }
+                    shadow=1-max(0,min(1,(t-.28)*10,(.91-t)*10));
+                }else if(action===5){
+                    if(t<.25){b=special;fraction=min(1,t*5);}
+                    else{
+                        const step=stride*.5,j=step|0;
+                        a=special+1+j;b=special+1+(j+1)%8;fraction=step-j;
+                    }
+                }else if(action===6){
+                    if(t<.35){b=special;fraction=t/.35;}
+                    else{
+                        a=special;b=special+1;fraction=min(1,(t-.35)/.55);
+                    }
+                }else if(action===7){
+                    a=stagger;fraction=t*t;
+                }else if(action===8){
+                    a=support;b=land;fraction=.09-.09*cos(2*PI*t);
+                }
+                // Ease between contact keys, except the distance-driven run.
+                if(action!==5||t<.25)fraction*=fraction*(3-2*fraction);
             }else if(attack>0){
                 b=strike;fraction=sin(PI*min(1,attack*2));weight=max(weight,fraction);
                 shadow=1+history[h+10]*(1-fraction);
-            }else if(history[h+7]>.05){
-                // Alternate handholds on ascent, then draw both knees up
-                // over the fence. Free jumps use the tucked pose throughout.
-                const fence=abs(z+90.84)<3.5&&abs(x)<10;
-                if(fence&&z< -91.24){
-                    a=climb;b=climb+1;
-                    fraction=.5+.5*sin(stride*PI/8+now*2);
-                }else{
-                    a=climb+(hash&1);b=vault;
-                    fraction=fence?min(1,(z+91.24)*1.18):1;
-                }
-                weight=history[h+7];shadow=1-weight;
             }
             if(weight<.01)weight=0;
             bin[k]=x;bin[k+1]=y+.003;bin[k+2]=z;bin[k+3]=scale;
             bin[k+4]=s;bin[k+5]=c;bin[k+6]=bendCode;bin[k+7]=shadow;
-            const planted=dead&&history[h+6]<.5;
-            bin[k+8]=count*(planted?idle:cycle);bin[k+9]=count*(planted?idle:(cycle+1)%runFrames);
+            // A shot during a leap should start the fall in mid-pounce, with
+            // neither a standing frame nor a running stride in between.
+            if(!dead)history[h+7]=attack>=1?a|(b<<6)|(Math.round(1023*fraction)<<12):0;
+            const held=dead?history[h+7]:0,planted=dead&&history[h+6]<.5;
+            bin[k+8]=count*(held?held&63:planted?idle:cycle);
+            bin[k+9]=count*(held?(held>>6)&63:planted?idle:(cycle+1)%runFrames);
             bin[k+10]=count*a;bin[k+11]=count*b;
-            bin[k+12]=stride-cycle;
+            bin[k+12]=held?(held>>12)/1023:stride-cycle;
             bin[k+13]=impact?(impact.patch<<10)|Math.round(fraction*1023):fraction;
             bin[k+14]=weight;
             bin[k+15]=kind?0xd1d1d1:palette[hash>>>29];
@@ -483,7 +689,7 @@ function createBattleDraw(device,view,lighting){
         }
         for(let i=0;i<actors.length;i+=10){
             if(actors[i+6]>0)add(actors[i],actors[i+1],actors[i+2],actors[i+3],actors[i+4],
-                actors[i+5],actors[i+7],actors[i+8],actors[i+9],-1);
+                actors[i+5],actors[i+7],actors[i+8],actors[i+9],-1,null,actors[i+6]);
         }
         for(const e of fallen)add(e.eid,e.x,e.y,e.z,e.yaw,e.kind,e.scale,0,0,max(0,now-e.t),e.impact);
         const old=density;density=nextDensity;nextDensity=old;

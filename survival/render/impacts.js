@@ -49,11 +49,11 @@ const sprayProfiles=[
 ];
 function createImpactEffects(objects,emit){
     const {min,max,hypot,sin,cos,sqrt,exp}=Math;
-    const trace=createTrace(objects.filter(o=>o.mat!=='glass'));
+    const trace=createTrace(objects.filter(o=>o.mat!=='glass'&&!o.fragile));
     const sprays=[],marks=[];
     // Probe a small patch before laying a quad. Skip broken edges, wire,
     // unsupported space and sharp corners rather than hanging a stain in air.
-    function stain(x,y,z,nx,ny,nz,limit,r,start,seed){
+    function patch(x,y,z,nx,ny,nz,limit,r,seed){
         const dist=trace.shot(x,y,z,nx,ny,nz,limit);
         if(dist>=limit || dist<.015)return;
         const ax=ny===-1?cos(seed):-nz, az=ny===-1?sin(seed):nx;
@@ -63,9 +63,15 @@ function createImpactEffects(objects,emit){
         const a=edge(1,0),b=edge(0,1);
         if(absMax(a,b)>s*.95 || absMax(edge(-1,0)+a,edge(0,-1)+b)>.026)return;
         const h=dist-.014;
-        marks.push({x:x+nx*h,y:y+ny*h,z:z+nz*h,t:start,seed,
+        return {x:x+nx*h,y:y+ny*h,z:z+nz*h,seed,
             ax:r*ax+a*nx/.69,ay:a*ny/.69,az:r*az+a*nz/.69,
-            bx:r*bx+b*nx/.69,by:r*by+b*ny/.69,bz:r*bz+b*nz/.69});
+            bx:r*bx+b*nx/.69,by:r*by+b*ny/.69,bz:r*bz+b*nz/.69};
+    }
+    function stain(x,y,z,nx,ny,nz,limit,r,start,seed){
+        const m=patch(x,y,z,nx,ny,nz,limit,r,seed);
+        if(!m)return;
+        m.t=start;
+        marks.push(m);
         if(marks.length>128)marks.shift();
     }
     function absMax(a,b){return max(Math.abs(a),Math.abs(b));}
@@ -88,6 +94,7 @@ function createImpactEffects(objects,emit){
             const count=Math.round(n*min(1.42,power)*(own&&i===0?1.38:points?.66:.36)*(d>48?.48:1));
             const start=max(t-.035,e.t);
             const spray={x,y,z,t:start,u,w,seed:rand()*93,head,r:radius*size,
+                mist:e.blast?.28:1,
                 life:duration*(kill?1.16:1),drops:[]};
             const lean=(rand()-.5)*fan*1.46;
             // Spawn in loose jets instead of a uniform ring. Mist and the first
@@ -122,6 +129,7 @@ function createImpactEffects(objects,emit){
             marks[n++]=m;
             if(age<0||!visible(m.x,m.y,m.z,1.4,0))continue;
             const k=min(1,age*15,(12-age)*.3);
+            if(k*.86<.01)continue;
             emit(m.x,m.y,m.z,0x580609,m.ax,m.ay,m.az,k*.86,m.bx,m.by,m.bz,6,m.seed);
         }
         marks.length=n;n=0;
@@ -133,10 +141,11 @@ function createImpactEffects(objects,emit){
             if(age<0||!visible(x,y,z,3.1,0))continue;
             const k=age/life;
             const near=min(1,max(0,(hypot(x-cam.x,y-cam.y,z-cam.z)-.24)*1.5));
+            if(near<.01)continue;
             const travel=(1-exp(-3.7*age))/3.7;
-            if(k<1){
+            const alpha=max(0,1-k)**1.4*near*a.mist;
+            if(alpha>=.01){
                 const width=r*(.43+1.06*(1-exp(-age*14)));
-                const alpha=(1-k)**1.4*near;
                 // The point on the collision shell may be inside a loose jacket.
                 const front=.105+.63*travel;
                 emit(x-u*front,y+(head?.94:.38)*travel,z-w*front,0x86060c,width,width*.91,0,
@@ -148,7 +157,7 @@ function createImpactEffects(objects,emit){
             const drag=1-3.7*travel;
             for(const b of a.drops){
                 const fade=min(1,(b.life-k)*2.65);
-                if(fade<=0)continue;
+                if(fade*near<.01)continue;
                 const l=b.length*(.44+.56*drag),vy=b.vy*drag-10.6*age;
                 emit(x+b.vx*travel-.09*u,y+b.vy*travel-5.3*age*age,z+b.vz*travel-.09*w,b.color,
                     b.vx*l*drag,vy*l,b.vz*l*drag,.98*fade*near,b.radius*sqrt(fade),0,0,4);
@@ -156,5 +165,5 @@ function createImpactEffects(objects,emit){
         }
         sprays.length=n;
     }
-    return {add,draw,reset(){sprays.length=marks.length=0;}};
+    return {add,draw,patch,reset(){sprays.length=marks.length=0;}};
 }

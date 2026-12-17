@@ -19,6 +19,37 @@ function recall(key,defaults){
 function saveLocal(key,data){
     try{localStorage.setItem('undertow.'+key,JSON.stringify(data));}catch{}
 }
+function setupFullscreen(notice){
+    let automatic=true,entering;
+    async function setFullscreen(on){
+        automatic=false;
+        try{
+            if(on){
+                entering=document.documentElement.requestFullscreen();
+                await entering;
+            }else{
+                if(entering)await entering;
+                if(document.fullscreenElement)await document.exitFullscreen();
+            }
+        }catch{notice('浏览器未允许全屏，可按 F11');}
+    }
+    function start(){
+        if(automatic&&document.fullscreenEnabled&&!document.fullscreenElement)setFullscreen(true);
+    }
+    // The launcher permits immediate fullscreen. A normal tab needs a user gesture.
+    navigator.permissions.query({name:'fullscreen',allowWithoutGesture:true})
+        .then(p=>{if(p.state==='granted')start();}).catch(()=>{});
+    document.addEventListener('click',start,{once:true});
+    document.addEventListener('keydown',e=>{
+        if(e.repeat||e.ctrlKey||e.altKey||e.metaKey)return;
+        if(e.code==='F8'){
+            e.preventDefault();
+            e.stopPropagation();
+            setFullscreen(false);
+        }else if(e.code!=='Escape'&&e.code!=='F11'&&!e.target.closest('[data-op="fullscreen"]'))start();
+    },true);
+    return ()=>setFullscreen(!document.fullscreenElement);
+}
 async function launch(){
     const city=element('city'), menu=element('menu'), root=element('combat'),overlay=element('overlay'),
         hands=element('hands'),pad=element('pad'),boot=element('boot'),signal=element('signal');
@@ -27,6 +58,8 @@ async function launch(){
     const model={screen:'home',mode:'solo',name:'幸存者',difficulty:0,bots:true,surge:false,role:0,hero:0,
         address:'',...recall('player',{}),room:null,id:0,busy:false,error:'',profile,sound:settings.volume>0};
     const music=createSound(),stats={fps:0,ms:0,w:0,h:0,ping:0,lan:false,visible:0,show:false};
+    let toastTimer;
+    const fullscreen=setupFullscreen(notice);
     music.volume(settings.volume);music.mode('menu');
     const unlock=()=>music.unlock();
     document.addEventListener('pointerdown',unlock,{once:true,capture:true});
@@ -36,9 +69,14 @@ async function launch(){
     ]);
     const src=URL.createObjectURL(new Blob([engine],{type:'text/javascript'}));
     const worker=new Worker(src),surface=city.transferControlToOffscreen();
-    let rendererReady=false,busy=false,queued=null,since=performance.now(),toastTimer,actorBuffer;
+    let rendererReady=false,busy=false,queued=null,actorBuffer;
     const frameTimes=[];
-    let doneAt=since;
+    let since=0,doneAt=0;
+    function resetMeter(){
+        since=doneAt=stats.fps=stats.p95=frameTimes.length=0;
+    }
+    document.addEventListener('visibilitychange',resetMeter);
+    let stepX=0,stepY=0,stepZ=0;
     let local=null,replica=null,view=null,player=null,hud=null,drawHands=null,panel='',inMap=false,following=-1;
     let lastId=0,ads=0,acc=0,last=0,impulse=0,over=false,waiting=false,offline=false;
     const playing=()=>!!(local||replica);
@@ -58,10 +96,6 @@ async function launch(){
     function refreshMenu(){
         menu.hidden=false;model.sound=settings.volume>0;
         ui.show({...model});
-    }
-    function fullscreen(){
-        const result=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
-        result.catch(()=>notice('浏览器未允许全屏，可按 F11'));
     }
     function showPanel(kind,message=''){
         if(inMap){map.hide();inMap=false;}
@@ -95,7 +129,9 @@ async function launch(){
     function enter(){
         menu.hidden=true;overlay.hidden=true;root.hidden=pad.hidden=false;
         hands.hidden=false;drawHands??=createHands(hands);
-        hud=createHUD(root);music.mode('game');controls.setLook(player);
+        hud=createHUD(root,world);music.mode('game');controls.setLook(player);
+        resetMeter();
+        stepX=stepY=stepZ=0;
         acc=lastId=ads=impulse=0;over=false;stats.lan=!!replica;
     }
     function single(){
@@ -242,9 +278,11 @@ async function launch(){
             if(link.resume())onRetry(1);
         }
         const t=performance.now();
-        frameTimes.push(t-doneAt);doneAt=t;
-        if(t-since>=1000){
-            stats.fps=frameTimes.length*1000/(t-since);
+        if(!doneAt)since=t;
+        else frameTimes.push(t-doneAt);
+        doneAt=t;
+        if(t-since>=500){
+            stats.fps=Math.round(frameTimes.length*1000/(t-since));
             stats.p95=frameTimes.sort((a,b)=>a-b)[Math.floor(frameTimes.length*.95)];
             since=t;frameTimes.length=0;
         }
@@ -276,12 +314,15 @@ async function launch(){
             acc+=dt;
             while(acc>=1/60){
                 const cmd=controls.sample();
+                const body=local?player:replica.predictedPlayer;
+                const {x,y,z}=body;
                 if(local)local.step({0:cmd});
                 else {
                     const shot=replica.predict(cmd);
                     if(shot)predicted.push(shot);
                     link.send('input',cmd);
                 }
+                stepX=body.x-x;stepY=body.y-y;stepZ=body.z-z;
                 acc-=1/60;
             }
         }
@@ -316,14 +357,22 @@ async function launch(){
         impulse*=Math.exp(-12*dt);
         const eyes=spectate?target:controls.angle;
         const current={...target,yaw:eyes.yaw,pitch:eyes.pitch};
+        // Interpolate only the last completed movement step. Never delay
+        // mouse look, replay a respawn or smooth a server correction twice.
+        if(pause||spectate||!player.hp||stepX*stepX+stepY*stepY+stepZ*stepZ>.64){
+            stepX=stepY=stepZ=0;
+        }else{
+            const back=1-acc*60;
+            current.x-=stepX*back;current.y-=stepY*back;current.z-=stepZ*back;
+        }
         const fov=settings.fov*Math.PI/180*(1-ads*(target.gun===3?.48:.27));
-        const cam={x:target.x,y:target.y+(target.hp>0?1.66:1),z:target.z,
+        const cam={x:current.x,y:current.y+(target.hp>0?1.66:1),z:current.z,
             yaw:eyes.yaw,pitch:eyes.pitch+(settings.shake?impulse*Math.sin(now*.056):0),fov};
         stats.fov=2*Math.atan(Math.tan(fov*.5)*Math.max(1,1.18*innerHeight/innerWidth));
         stats.ping=link.ping;stats.actors=snapshot.actors;
         hud(view,current,events,ads,dt,stats);
         hands.hidden=target.hp<=0||inMap||over;
-        if(!hands.hidden)drawHands(current,pause?0:dt,feedback,ads,dx,dy);
+        if(!hands.hidden)cam.muzzle=drawHands(current,pause?0:dt,feedback,ads,dx,dy);
         if(inMap)map.tick(view,current,snapshot.actors);
         if(panel)panels.update(view,player,events);
         if(!pause)music.tick(view,current,feedback,dt,snapshot.actors);

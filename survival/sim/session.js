@@ -78,11 +78,12 @@ function streetGroups(s){
                 const angle=site.yaw+(rand()-.5)*2.9, r=6+rand()*9;
                 const x=site.x+Math.sin(angle)*r,z=site.z+Math.cos(angle)*r;
                 const pos={x,y:0,z};
-                // Both the geographic centre (bridge) and terminal, including
-                // the approach between them, stay free of street spawns.
-                if(Math.abs(x)<125&&z>-339 || Math.abs(x)>457 || z>48 || z< -531 ||
-                    groups.some(a=>distance(pos,a)<34**2) || old.some(a=>distance(pos,a)<21**2) ||
-                    v.players.some(p=>distance(pos,p)<39**2) || v.items.some(a=>distance(pos,a)<5**2) ||
+                // Reserve the actual defence area, not the entire bridge and
+                // all of the city above and below its approaches.
+                if(Math.abs(x)<118&&z>-114 || Math.abs(x)>457 || z>48 || z< -531 ||
+                    groups.some(a=>distance(pos,a)<34**2) || old.some(a=>Math.abs(a.y)<2&&distance(pos,a)<21**2) ||
+                    v.players.some(p=>Math.abs(p.y)<2&&distance(pos,p)<39**2) ||
+                    v.items.some(a=>Math.abs(a.y)<2&&distance(pos,a)<5**2) ||
                     Math.abs(s.trace(x,1.9,z,0,-1,0,2.4)-1.9)>.05 || !s.clear(site,pos))continue;
                 const count=2+Math.floor(rand()*3)+(crowd?2:0)+(stock?.value>=65?1:0);
                 groups.push({...pos,count});
@@ -91,6 +92,14 @@ function streetGroups(s){
             }
             if(!left)break;
         }
+    }
+    // Surveyed guard positions are on the same floor as their supplies.
+    // A street directly over a tunnel neither occupies nor protects it.
+    for(const {gx:x,y,gz:z} of s.world.outposts||[]){
+        const pos={x,y,z};
+        if(v.players.some(p=>Math.abs(p.y-y)<2 && distance(pos,p)<39**2) ||
+            groups.some(a=>Math.abs(a.y-y)<2 && distance(pos,a)<17**2))continue;
+        groups.push({...pos,count:2+Math.floor(rand()*(y< -2?3:2)),patrol:true});
     }
     for(let i=groups.length-1;i>0;i--){
         const j=Math.floor(rand()*(i+1));
@@ -118,13 +127,16 @@ function createSession(world,options){
             ammo:GUNS[gun].mag,stock:GUNS[gun].stock,reload:0,aim:false,ready:false,
             interact:'',progress:0,shop:false,seq:0};
     });
-    const v={time:0,phase:'prep',wave:1,front:0,xl:false,left:0,gate:100,bank:0,kills:0,
+    const v={time:0,phase:'prep',wave:1,front:0,xl:false,left:0,gate:100,coreHit:-10,bank:0,kills:0,
         quota:0,sent:0,alive:0,cleared:0,difficulty,surge:!!options.surge,players,events:[],items:[],broken:[],
         task:null,reason:'',focus:null};
-    const s={world,v,enemies:[],lanes:createLanes(),motion:createMotion(world.objects),
-        trace:createTrace(world.objects),rand:()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),
+    const solids=defenceObjects(world.objects);
+    const s={world,v,enemies:[],lanes:createLanes(),motion:createMotion(solids),
+        trace:createTrace(solids,world.meshes),rand:()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),
         emit,kill,hurt,revive,clear,step,view:()=>v};
-    const hurtUntil=[],rescue=[],glass=new Map();
+    const hurtUntil=[],rescue=[];
+    s.breach=createBreach(s);
+    s.surfaces=createSurfaces(s);
     s.route=createWayfinder(s.trace);
     deployCorners(s,seed);
     s.combat=createCombat(s);
@@ -136,21 +148,7 @@ function createSession(world,options){
 
     function emit(e){
         if(e.type==='loot'&&v.task?.kind==='loot')v.task.now=Math.min(v.task.goal,v.task.now+1);
-        if(e.type==='shot'&&!e.hit&&Number.isFinite(e.tx)){
-            const dx=e.tx-e.x,dy=e.ty-e.y,dz=e.tz-e.z,d=Math.hypot(dx,dy,dz);
-            if(d>.1&&d<120){
-                const hit=s.trace.pick(e.x,e.y,e.z,dx/d,dy/d,dz/d,d+.2,true);
-                if(hit){
-                    const obj=world.objects[hit.index];
-                    if(obj.target&&obj.mat==='glass'&&!glass.has(hit.index)){
-                        glass.set(hit.index,obj);
-                        v.broken.push(hit.index);
-                        s.trace.remove(hit.index);s.motion.update(obj,[]);
-                        emit({type:'glass',x:e.tx,y:e.ty,z:e.tz});
-                    }
-                }
-            }
-        }
+        if(e.type==='blast'&&e.pid>=0&&e.radius===8) s.surfaces.burst(e,e.x,e.y,e.z,5);
         v.events.push({...e,id:++serial,t:v.time});
     }
     function clear(a,b){
@@ -205,7 +203,7 @@ function createSession(world,options){
             total*[1,1.2,1.38][difficulty]*(v.xl?1.7:1)));
         v.sent=0;v.alive=0;v.guard=0;readyDelay=0;
         v.left=(w===1?150:w%5===1?115:Math.max(30,62-Math.max(0,w-10)*1.5))+(human===1?15:0);
-        const tasks=[['loot','搜索补给',2],['head','精准击倒',10],['protect','守住闸门',1],['special','消灭变异体',3],['head','精准击倒',18]];
+        const tasks=[['loot','搜索补给',2],['head','精准击倒',10],['protect','守住核心',1],['special','消灭变异体',3],['head','精准击倒',18]];
         const [kind,name,goal]=tasks[(w-1)%tasks.length];
         v.task={kind,name,goal,now:0,reward:40,initial:v.gate};
         for(const p of players){
@@ -304,7 +302,7 @@ function createSession(world,options){
         }
         s.horde.tick(dt);
         v.gate=Math.max(0,v.gate);
-        if(!v.gate)return finish('登船闸门失守');
+        if(!v.gate)return finish('供能核心被摧毁');
         if(players.every(p=>p.hp<=0))return finish('小队失去战斗力');
         if(v.sent>=v.quota&&v.alive===0){
             grace+=dt;

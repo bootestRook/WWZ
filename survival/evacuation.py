@@ -57,8 +57,8 @@ def strand_traffic(world):
     def board(u, v, turn, text, paint):
         post = compose(base, pose(u, 0, v, turn))
         for side in (-1, 1):
-            city.box(side*1.43, 1.42, 0, .085, 2.84, .085, "#554b3a", anchor=post)
-        city.box(0, 2.49, .097, 3.62, .71, .105, paint, anchor=post)
+            city.box(side*1.43, 1.42, 0, .085, 2.84, .085, "#554b3a", solid=True, anchor=post)
+        city.box(0, 2.49, .097, 3.62, .71, .105, paint, solid=True, anchor=post)
         world["signs"].append({"text": text, "height": .38, "color": "#e1dbbc",
                                "m": compose(post, pose(0, 2.49, .156))})
         city.prop("AmberLens", 1.43, 2.866, 0, mat="beacon", anchor=post)

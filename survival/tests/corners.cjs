@@ -9,7 +9,7 @@ const {gunzipSync}=require('node:zlib');
 const root=join(__dirname,'../..');
 const read=file=>readFileSync(join(root,file),'utf8');
 const sim=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
-const source=['cpu/motion.js','cpu/rush.js',...sim.map(f=>'survival/sim/'+f)].map(read).join('\n');
+const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...sim.map(f=>'survival/sim/'+f)].map(read).join('\n');
 const {createSession,deployTeam,deployCorners}=new Function(source+'\nreturn {createSession,deployTeam,deployCorners};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
 const world=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));

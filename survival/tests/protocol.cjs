@@ -14,7 +14,7 @@ function actor(id) {
 }
 test('independent actor frames keep IDs across gaps, elevation, effects and all flag combinations',()=>{
     const enemies=Array.from({length:4096},(_,i)=>actor(i+1));
-    const v={phase:'wave',time:10321,events:[{type:'note',id:15913,text:'测试'}]};
+    const v={phase:'wave',time:10321,infectedHp:[50],events:[{type:'note',id:15913,text:'测试'}]};
     const bytes=encodeState(v,enemies);
     assert.equal(bytes.byteLength,10+Buffer.byteLength(JSON.stringify(v))+7*enemies.length);
     for (let i=0;i<enemies.length;i++) {
@@ -48,6 +48,37 @@ test('independent actor frames keep IDs across gaps, elevation, effects and all 
     assert.equal(decodeState(encodeState(v,[])).actors.length,0);
 });
 
+test('eight action codes share one optional byte with a normal attack, including their endpoints',()=>{
+    const v={infectedHp:[50,100,90,240,130,95,110,150]};
+    const enemies=[];
+    for(let kind=0;kind<8;kind++){
+        for(let phase=0;phase<16;phase++){
+            const action=kind+1+(phase===15?.999:phase/16);
+            enemies.push({...actor(enemies.length+1),kind,hp:v.infectedHp[kind],attack:.5,action});
+        }
+    }
+    const local=actorData(enemies),packet=encodeState(v,enemies),{actors}=decodeState(packet);
+    assert.equal(packet.byteLength,10+Buffer.byteLength(JSON.stringify(v))+8*enemies.length);
+    for(const [i,e] of enemies.entries()){
+        assert.equal(local[10*i+9],Math.fround(e.action));
+        assert.equal(actors[10*i+5],e.kind);
+        assert.equal(actors[10*i+6],e.hp);
+        assert.equal(actors[10*i+9],1+i/16);
+    }
+});
+
+test('后期满血按类别省略，受伤蛮冲者和旧散群的实际血量可独立解码',()=>{
+    const v={infectedHp:[104,174,157,418,226,168,151,284]};
+    const enemies=v.infectedHp.map((hp,kind)=>({...actor(kind+1),kind,hp}));
+    const full=encodeState(v,enemies);
+    assert.equal(full.byteLength,10+Buffer.byteLength(JSON.stringify(v))+7*enemies.length);
+    enemies[0].hp=90;
+    Object.assign(enemies[3],{hp:360.2,y:2,hit:.1,attack:.25,id:99});
+    const {actors}=decodeState(encodeState(v,enemies));
+    for(const [i,hp] of [90,174,157,361,226,168,151,284].entries())assert.equal(actors[10*i+6],hp);
+    assert.equal(decodeState(full).actors[36],418);
+});
+
 test('actorData reuses transferred storage, rounds capacity up and exposes only active entries',()=>{
     const initial=actorData([actor(1)]);
     assert.equal(initial.buffer.byteLength,256*40);
@@ -68,6 +99,9 @@ test('reject old and malformed packets before using them as game state',()=>{
     new Uint8Array(legacy,4).set(Buffer.from('{}'));
     assert.throws(()=>decodeState(legacy),/版本/);
     const current=encodeState({},[actor(999)]);
+    const previous=current.slice(0);
+    new DataView(previous).setUint32(0,0x38535455,true);
+    assert.throws(()=>decodeState(previous),/版本/);
     // The previous decoder rejects lengths above 2 MB.
     assert(new DataView(current).getUint32(0,true)>2000000);
     for (let i=0;i<current.byteLength;i++) assert.throws(()=>decodeState(current.slice(0,i)));
@@ -137,6 +171,15 @@ test('delayed inputs keep sequence and each button edge, while stale and invalid
     assert.equal(controls[0].f,1);
     assert.equal(controls.at(-1).f,0);
     assert.equal(a.v.players[0].seq,16);
+});
+
+test('LAN transmits upgrade offers up to 21 and rejects invalid purchase indices',()=>{
+    const {team:[a],controls,tick}=setup();
+    for(const [i,index] of [12,16,21,22,99].entries()){
+        a.act('input',{seq:i+1,actions:['buy:'+index]});
+        tick();
+    }
+    assert.deepEqual(controls.flatMap(c=>c.actions),['buy:12','buy:16','buy:21']);
 });
 
 test('jitter holds continuous input briefly, then stops without synthesizing another press',()=>{

@@ -47,8 +47,24 @@ def unit(a):
     return tuple(x/length for x in a)
 
 
+class Coachwork(dict):
+    """Assembly notes are Python-only. The inspection build exports a single mesh."""
+    def __init__(self, data):
+        super().__init__(data)
+        self.parts = {}
+
+
 class Panels(Mesh):
     """Orient mirrored panels in the renderer's clockwise convention."""
+    def __init__(self):
+        super().__init__()
+        self.data = Coachwork(self.data)
+
+    def mark(self, start, part):
+        # Tags follow triangle indices through paint damage and vertex deformation.
+        for i in range(start, len(self.data['c'])):
+            self.data.parts[i] = part
+
     def panel(self, normal, color, *p):
         n = cross(delta(p[2],p[0]),delta(p[1],p[0]))
         self.face(color, *(p if sum(u*v for u,v in zip(n,normal))>=0 else reversed(p)))
@@ -322,9 +338,12 @@ def cabin(m,paint,style,cracked,open_door,seed):
                 if glass and 0<j<5 and 0<k<11:
                     tint = INK if j in (1,4) or k in (1,10) else BLUE
                 pts = surface(i,u,a),surface(i,t,a),surface(i,t,b),surface(i,u,b)
+                start = len(m.data['c'])
                 m.panel((0,1,0),tint,*pts)
                 if cracked:
                     m.panel((0,-1,0),DARK if not glass else "#242724",*pts)
+                if tint == BLUE:
+                    m.mark(start, 'front' if i == 0 else 'rear')
     for s in (-1,1):
         # Roof rail and the three pillars. A missing pane is modelled with
         # an irregular fringe of safety glass that reveals the seat behind.
@@ -347,8 +366,10 @@ def cabin(m,paint,style,cracked,open_door,seed):
                 return pane(z,mix(waist(z)+.033,mix(1.29 if not k else 1.364,1.36 if not k else 1.291,u),v),push)
             if open_door and s==-1 and not k:
                 continue
+            side = ('left' if s<0 else 'right') + str(k)
             for j in range(6):
                 u,v = j/6,(j+1)/6
+                start = len(m.data['c'])
                 if cracked and (k==0 if s==-1 else k==1):
                     lo,hi = rng.uniform(.03,.143),rng.uniform(.77,.989)
                     m.panel(normal,BLUE,window(u,0),window(v,0),window(v,lo),window(u,.066))
@@ -356,10 +377,12 @@ def cabin(m,paint,style,cracked,open_door,seed):
                     m.panel(normal,"#a0aaa6",window(u,.066),window(v,lo),window(v,lo+.019))
                 else:
                     m.panel(normal,BLUE,window(u,0),window(v,0),window(v,1),window(u,1))
+                m.mark(start, side)
                 m.panel(normal,CHROME,window(u,0,.007),window(v,0,.007),window(v,-.039,.007),window(u,-.039,.007))
             for u,v in ((0,.049),(.976,1)):
                 m.panel(normal,INK,window(u,0,.007),window(v,0,.007),window(v,1,.007),window(u,1,.007))
             if seed==5 and k==0 and s<0:
+                start = len(m.data['c'])
                 def web(x,y):
                     return window(x,y,.016)
                 ring = []
@@ -372,6 +395,7 @@ def cabin(m,paint,style,cracked,open_door,seed):
                     q = rng.uniform(1.14,1.931)
                     m.panel(normal,RIM,edge,web(.599+dx*q,.524+dy*q),web(.601+dx*r,.547+dy*r))
                 m.panel(normal,INK,*ring)
+                m.mark(start, side)
         m.panel(normal,INK,pane(.156,waist(.16)),pane(.228,waist(.226)),pane(.219,1.38),pane(.154,1.38))
         lower = [-1.113,-.9,.2,1.26,1.586]
         for z,q in zip(lower,lower[1:]):
@@ -397,6 +421,7 @@ def cabin(m,paint,style,cracked,open_door,seed):
         m.pipe(DARK,rear(.067,.887,.025),rear(-.381,.756,.032),.015)
         m.pipe(INK,rear(-.742,.691,.021),rear(.084,.839,.025),.013)
         m.pipe(RUBBER,rear(.067,.864,.024),rear(.066,.899,.044),.028)
+    start = len(m.data['c'])
     for k in range(1+seed%2):
         u,v = -.689+.155*k,.229-.022*k
         def sticker(c,w,h,x,y,t):
@@ -405,10 +430,12 @@ def cabin(m,paint,style,cracked,open_door,seed):
         sticker("#dbceae",.07,.071,u,v,.014)
         sticker("#91632a" if not k else "#487365",.061,.034,u,v-.021,.017)
         sticker("#474740",.035,.006,u-.011,v+.035,.02)
+    m.mark(start, 'rear')
     if cracked:
         # Hairline fracture fans conform to the curved glass. A narrow
         # reflected edge shares a dark root at the centre of each impact.
         for i,center in [(0,(-.34,.49)),(5,(.377,.439))]:
+            start = len(m.data['c'])
             u,v = center
             def crack(x,y):
                 a,b,c = surface(i,x,y)
@@ -435,19 +462,26 @@ def cabin(m,paint,style,cracked,open_door,seed):
                     r=.012 if not k else .0058
                     m.panel((0,1,0),CHROME if j%2 else RIM,crack(a,b),
                             crack(a-r*sin(ang),b+r*cos(ang)),crack(x,y))
-        m.box(INK,0,.673,.106,1.516,.044,2.688)
-        m.box(DARK,0,.934,-.67,1.48,.178,.339)
-        ring = [(-.373+.178*cos(a*tau/12),.981+.144*sin(a*tau/12),-.364-.092*sin(a*tau/12)) for a in range(12)]
-        for j in range(12):
-            m.pipe(RUBBER,ring[j-1],ring[j],.021,4)
-        m.box(DARK,-.373,.968,-.363,.289,.065,.046)
-        m.box(INK,-.373,.968,-.344,.153,.101,.049)
-        for s in (-1,1):
-            m.box(RUBBER,.38*s,.802,-.16,.53,.126,.468)
-            m.box("#483e34",.38*s,.887,.076,.469,.52,.144)
-            m.box(RUBBER,.38*s,1.227,.092,.297,.164,.129)
-            m.box("#4b423a",.36*s,.981,.926,.579,.361,.186)
-            m.box(RUBBER,.36*s,1.227,.971,.285,.139,.113)
+            m.mark(start, 'front' if i == 0 else 'rear')
+        start = len(m.data['c'])
+        interior(m)
+        m.mark(start, '$seats')
+
+
+def interior(m):
+    m.box(INK,0,.673,.106,1.516,.044,2.688)
+    m.box(DARK,0,.934,-.67,1.48,.178,.339)
+    ring = [(-.373+.178*cos(a*tau/12),.981+.144*sin(a*tau/12),-.364-.092*sin(a*tau/12)) for a in range(12)]
+    for j in range(12):
+        m.pipe(RUBBER,ring[j-1],ring[j],.021,4)
+    m.box(DARK,-.373,.968,-.363,.289,.065,.046)
+    m.box(INK,-.373,.968,-.344,.153,.101,.049)
+    for s in (-1,1):
+        m.box(RUBBER,.38*s,.802,-.16,.53,.126,.468)
+        m.box("#483e34",.38*s,.887,.076,.469,.52,.144)
+        m.box(RUBBER,.38*s,1.227,.092,.297,.164,.129)
+        m.box("#4b423a",.36*s,.981,.926,.579,.361,.186)
+        m.box(RUBBER,.36*s,1.227,.971,.285,.139,.113)
 
 
 def fascia(m,paint,front,damage,seed):

@@ -224,7 +224,7 @@ class District:
                 if j==count or (s<0 and j==1):
                     continue
                 for y in (.55, 1.04):
-                    self.box(x, y, z+d/count*.5, .072, .072, d/count, steel, solid=y>1, anchor=top)
+                    self.box(x, y, z+d/count*.5, .072, .072, d/count, steel, solid=True, anchor=top)
         for j in (-1, 1):
             self.prop("EvacArrow", 0, .021, j*d*.29, mat="marking", anchor=top)
         if key!="Depot/Ramp_0660":
@@ -363,10 +363,10 @@ class District:
             z = -13.12+1.73*j
             if j in (6, 9, 13):
                 continue
-            self.box(4.92, 1.47, z, .11, 1.47, .12, IRON, roll=11 if j%4==0 else 0, anchor=wreck)
-            self.box(4.92, 1.89, z, .08, .073, 1.77, OXIDE, pitch=-19 if j in (5, 12) else 0, anchor=wreck)
+            self.box(4.92, 1.47, z, .11, 1.47, .12, IRON, roll=11 if j%4==0 else 0, solid=True, anchor=wreck)
+            self.box(4.92, 1.89, z, .08, .073, 1.77, OXIDE, pitch=-19 if j in (5, 12) else 0, solid=True, anchor=wreck)
             if j%3:
-                self.box(4.88, 1.34, z, .06, .86, 1.61, "#3b4746", anchor=wreck)
+                self.box(4.88, 1.34, z, .06, .86, 1.61, "#3b4746", solid=True, anchor=wreck)
         for j in range(12):
             self.box(self.rng.uniform(-4.6, 4.6), .08, 14.31, .068, .069,
                      self.rng.uniform(1.32, 3), IRON, pitch=self.rng.uniform(-25, 25), anchor=wreck)

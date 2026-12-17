@@ -23,7 +23,7 @@ function createWayfinder(trace) {
             Math.abs(a.y)<.2 && Math.abs(b.y)<.2) {
             for (let i=1;i<d;i+=1.5) if (trace(a.x+i*x,.7,a.z+i*z,0,-1,0,1.5)>1.05) return false;
         }
-        return true;
+        return !trace.crossesBar(a,b);
     }
     // Waypoints at the ticket gates, luggage ramps, gallery and pier.
     // Connect clear neighbours once. Reuse the graph for all four fronts.
@@ -44,7 +44,11 @@ function createWayfinder(trace) {
         [-51,-195],[-51,-192],[-39,-183],[-33,-171],
         [-34,-390],[-43,-354],[-34,-333],[-16,-300],[-4,-285],[-7,-279],
         [-16,-276],[-16,-273],[-13,-273],[-10,-270],[-13,-258],[-10,-255],
-        [-32,-8],[32,-8]
+        // Pass the torn end of the mall railing before turning onto the landing.
+        [273.25,-222.5,2.625],[273.25,-219.5,3],
+        [-32,-8],[32,-8],
+        // Keep both narrow aisles between the core and the luggage usable.
+        [-2.45,2.1],[2.45,2.1],[-2.45,8],[2.45,8]
     ];
     for (const side of [-1,1]) {
         for (const [x,z,y] of [[13,-28],[32,0],[32,-24],[49,-24],
@@ -72,9 +76,12 @@ function createWayfinder(trace) {
         if (passage(from,to)) return [to];
         // On tight turns reuse the leader's recent footsteps, including
         // detours into rooms that lie off the main station paths.
-        if (trail?.length && distance(to,trail.at(-1))<4) for (let i=trail.length-1;i>=0;i--) {
-            if (distance(from,trail[i])<16 && passage(from,trail[i])) {
-                return [...trail.slice(i,-1),to];
+        if (trail?.length && distance(to,trail.at(-1))<4) {
+            for (let i=trail.length-1;i>=0;i--) {
+                if (trace.crossesBar(trail[i],trail[i+1]||to)) break;
+                if (distance(from,trail[i])<16 && passage(from,trail[i])) {
+                    return [...trail.slice(i),to];
+                }
             }
         }
         if (!linked) {
@@ -113,9 +120,11 @@ function createWayfinder(trace) {
                 b.prev=node;
             }
         }
-        const result=[to];
+        // Off the street graph, a best-effort last leg can otherwise add
+        // back the very same shortcut that failed the clearance check.
+        const result=trace.crossesBar(last||from,to) ? [] : [to];
         for (let n=last;n;n=n.prev) result.unshift(n);
-        return result;
+        return result.length ? result : [from];
     };
 }
 
@@ -124,6 +133,8 @@ function createWayfinder(trace) {
 function createBots(s) {
     const v=s.v, brains=new WeakMap(), rescuers=new WeakMap();
     const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z,a.y-b.y);
+    // Estimate the detour to the ramps for both rescues and reinforcements.
+    const travel=(a,b)=>distance(a,b)+(Math.abs(a.y-b.y)>2 ? 35 : 0);
     const point=(x,z,y=0)=>({x,y,z});
     const angle=a=>Math.atan2(Math.sin(a),Math.cos(a));
     const clamp=(x,n)=>Math.max(-n,Math.min(n,x));
@@ -158,12 +169,9 @@ function createBots(s) {
             // unassigned crew to other patients, prioritising humans.
             let helper=rescuers.get(patient);
             if (!crew.includes(helper)) {
-                // Crossing a deck takes far longer than horizontal separation
-                // suggests. Prefer a nearby helper on the patient's own floor.
-                const cost=q=>distance(q,patient)+(Math.abs(q.y-patient.y)>2 ? 35 : 0);
                 const reachable=crew.filter(q=>distance(q,patient)<=2.8+9.75*(patient.down-2));
                 if (!reachable.length) continue;
-                helper=reachable.reduce((a,b)=>cost(a)<=cost(b) ? a : b);
+                helper=reachable.reduce((a,b)=>travel(a,patient)<=travel(b,patient) ? a : b);
                 rescuers.set(patient,helper);
             }
             if (helper===p) {
@@ -172,6 +180,26 @@ function createBots(s) {
             }
             crew.splice(crew.indexOf(helper),1);
         }
+        // Send the closest available squadmate back when the column reaches
+        // the hall. Keep the other entrances covered until contact.
+        let recall=false;
+        if (v.phase==='wave') {
+            const incoming=s.horde.near(CORE.x,CORE.z,42);
+            const hit=coreUnderAttack(v);
+            if (incoming.some(e=>!e.roamer && Math.abs(e.y-CORE.y)<2)) t.guard=v.time+5;
+            recall=hit || t.guard>v.time;
+            if (recall) {
+                // A pack can spill around the chassis. Leave the north
+                // approach to get a clear shot at the back or side panel.
+                const back=incoming.find(e=>e.siege && !e.target && e.z>CORE.z-.5);
+                const watch=back ? point(CORE.x+(back.x<CORE.x ? -2.45 : 2.45),CORE.z+3) :
+                    point(CORE.x,CORE.z-5);
+                crew.sort((a,b)=>travel(a,watch)-travel(b,watch));
+                if (crew[0]===p) return watch;
+                if (crew[1]===p && (hit || incoming.some(e=>e.siege)))
+                    return back ? point(CORE.x,CORE.z-5) : point(CORE.x+(p.x<CORE.x ? -6 : 6),CORE.z-3);
+            }
+        } else t.guard=0;
         // Commit a defender when the route is announced. Retain the two
         // separate ramp posts when the main force arrives from below.
         const flank=v.flank, spread=flank && (v.surge || v.wave>=8);
@@ -186,19 +214,15 @@ function createBots(s) {
                 const eastHeld=v.front===3 && v.players.some(q=>!q.bot && q.hp>0 && q.x>48 && q.z<-16);
                 return post(t,v.front===3 ? v.focus : flank,3,1,!eastHeld);
             }
-            // The gate lookout can accompany a long supply run during a
+            // The lookout can accompany a long supply run during a
             // break. Budget the trip back before the countdown expires.
-            if (slot===(basement ? 0 : 1) && count>=3) {
+            if (!recall && slot===(basement ? 0 : 1) && count>=3) {
                 const away=leader && (distance(leader,v.focus)>10 || Math.abs(leader.y)>2);
                 const trip=away && v.phase==='prep' && v.left>Math.hypot(leader.x,leader.z)/8+4 &&
                     (v.left>75 || t.follow===leader || leader.z<-95 || Math.abs(leader.x)>100);
                 if (!trip) return point(0,-6);
             }
         }
-        if (!spread && v.phase==='wave' && slot===(flank ? count-2 : 2) && slot>0 && (v.front!==3 || slot>1)) {
-            if (s.horde.near(0,0,24).some(e=>e.y>-2)) t.guard=v.time+6;
-            if (t.guard>v.time) return point(0,-9);
-        } else t.guard=0;
         if (leader) {
             if (leader!==t.leader) { t.leader=leader; t.trail=[]; }
             const step=t.trail.length ? distance(leader,t.trail.at(-1)) : Infinity;
@@ -208,8 +232,10 @@ function createBots(s) {
                 t.trail.push(point(leader.x,leader.z,leader.y));
             }
             const d=distance(leader,v.focus);
+            // Do not set out across town if the escort cannot also make it
+            // back before the next wave. A nearby leader still gets cover.
             if ((v.wave>1 || d<120) && (Math.abs(leader.y-v.focus.y)>1.8 || d>10) &&
-                (v.phase==='prep' || d<48)) return leader;
+                (d<48 || v.phase==='prep' && v.left>(travel(p,leader)+d)/8+4)) return leader;
         }
         return post(t,v.focus,v.front,slot,v.front===3 && slot===1);
     }
@@ -255,7 +281,8 @@ function createBots(s) {
         t.watch-=dt;
         t.dodge-=dt;
         const heading=Math.atan2(p.x-node.x,p.z-node.z)+(t.dodge>0 ? t.sign*1.13 : 0);
-        input.run=d>4 && (!t.target || t.patient || distance(p,t.target)>16);
+        // Short footsteps around a bend do not mean the leader is close.
+        input.run=t.follow ? distance(p,t.follow)>4 : d>4 && (!t.target || distance(p,t.target)>16);
         const speed=Math.min(1,d*.65);
         input.f=speed*Math.cos(heading-input.yaw);
         input.r=-speed*Math.sin(heading-input.yaw);
@@ -276,7 +303,8 @@ function createBots(s) {
             // Keep tracking a moving target instead of alternating every
             // scan. Wind-ups and attacks on a teammate take precedence.
             if (e===t.target) score*=.65;
-            if (e.wind>0 || e.gate>0) score*=.25;
+            if (e.siege && !e.target) score*=.12;
+            else if (e.wind>0) score*=.25;
             else if (e.target) score*=e.target===p ? .48 : .72;
             if (mark && (mark.x-e.x)**2+(mark.z-e.z)**2+(mark.y-e.y)**2<36) score*=.45;
             if (nearest.length===6 && score>=nearest[5].score) continue;
@@ -366,7 +394,10 @@ function createBots(s) {
             else if (!p.ammo && !p.stock && !actions.includes('skill')) actions.push('secondary');
         }
         if (think && !enemy && p.ammo<GUNS[p.gun].mag*.45 && p.stock && !p.reload) actions.push('reload');
-        if (lined) {
+        // Fire from the hip while following. Aiming between bursts would
+        // cancel sprint, even for a passing glimpse of a distant patrol.
+        const following=input.run && t.follow;
+        if (lined && (!following || range<=16 && Math.abs(enemy.y-p.y)<=2)) {
             const pressure=v.surge ? 1 : Math.min(1,Math.max(0,(v.wave-3)/8));
             const rushed=pressure>0 && (enemy.wind>0 || t.close>=2);
             if (range<2.3 && t.bash<=v.time && !p.reload && (rushed || !p.ammo || p.role===6)) {
@@ -379,8 +410,9 @@ function createBots(s) {
             const precision=p.gun===3 || p.gun===2;
             const cycle=(precision ? 2.8 : 1.45)*(1-.5*pressure)+v.difficulty*.08;
             const burst=(v.time+p.id*.34)%cycle;
-            input.aim=range>12 && !t.patient;
-            input.fire=burst<(precision ? .082 : .18+pressure*.13) ||
+            const covering=t.follow && enemy.target===t.follow && distance(enemy,t.follow)<5;
+            input.aim=range>12 && !t.patient && !following;
+            input.fire=covering || burst<(precision ? .082 : .18+pressure*.13) ||
                 (p.hp<42 && range<2.1 && burst<.4);
         }
         return input;

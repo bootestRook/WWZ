@@ -6,8 +6,8 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {createRooms}=require('../lan/rooms.cjs');
-const sim='catalog wire lanes trace combat horde economy bots session'.split(' ').map(p=>'survival/sim/'+p+'.js');
-const source=['cpu/motion.js','cpu/rush.js',...sim,'survival/link.js']
+const sim='catalog wire lanes trace surfaces breach combat horde economy bots session'.split(' ').map(p=>'survival/sim/'+p+'.js');
+const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...sim,'survival/link.js']
     .map(p=>readFileSync(join(__dirname,'../..',p),'utf8')).join('\n');
 const game=new Function(source+'\nreturn {createReplica,createSession,decodeState,encodeState,deployTeam,GUNS,FRAME_MAGIC}')();
 const players=[0,1].map(id=>({id,name:'队友'+id,hero:id,role:id,bot:false}));
@@ -38,6 +38,30 @@ function fixture(t){
     const client=()=>game.createReplica(world,0);
     return {world,tick,session,s,copy,client,r:client()};
 }
+
+test('host and prediction stop at the same core face and share a damage snapshot',t=>{
+    const {tick,s,copy,r}=fixture(t);
+    const core=s.v.items.find(item=>item.type==='core');
+    const p=s.v.players[0];
+    Object.assign(p,{x:core.x,y:.01,z:core.z-4,yaw:Math.PI});
+    r.receive(copy());
+    for(let i=1;i<=65;i++){
+        tick(i);
+        const input=cmd({f:1,run:true,yaw:Math.PI,fire:i===52});
+        r.predict(input);
+        s.step({0:input});
+        assert(Math.abs(p.z-r.predictedPlayer.z)<.001);
+        if(i%3===0)r.receive(copy());
+    }
+    assert(core.z-p.z>1.55 && core.z-p.z<1.65);
+    assert.equal(s.v.gate,100);
+    s.v.gate=76.5;
+    s.v.coreHit=s.v.time;
+    r.receive(copy());
+    const {v}=r.visible();
+    assert.equal(v.gate,s.v.gate);
+    assert.equal(v.coreHit,s.v.coreHit);
+});
 
 for(const [name,delays] of [['steady',stable],['jittery',heavy]]) {
     test(name+' 20 Hz snapshots: local 60 Hz movement, jumps, reload and recoil confirmations',t=>{
@@ -119,6 +143,25 @@ for(const [name,delays] of [['steady',stable],['mild jitter',mild],['heavy jitte
         assert.equal(freeze,0);
     });
 }
+
+test('network poses interpolate within actions, wrap climb/support, and switch codes atomically',t=>{
+    const {s,r,tick,copy}=fixture(t);
+    const make=(...actions)=>copy(actions.map((action,i)=>({...actor(42+i,i),action})));
+    s.v.time=10;
+    r.receive(make(1.9375,8.9375,4.125,2.75,5.5));
+    tick(3);
+    s.v.time+=.05;
+    r.receive(make(1.0625,8.0625,4.5,6.25,0));
+    for(const i of [4,5,6,7]){
+        tick(i);
+        const a=r.visible().actors,u=Math.min(1,(i-3)/3);
+        assert(Math.abs(a[9]-(1+(.9375+.125*u)%1))<1e-4);
+        assert(Math.abs(a[19]-(8+(.9375+.125*u)%1))<1e-4);
+        assert(Math.abs(a[29]-(4.125+.375*u))<1e-4);
+        assert.equal(a[39],i<6?2.75:6.25);
+        assert.equal(a[49],i<6?5.5:0);
+    }
+});
 
 test('actor identity survives compaction and slot reuse, and worker handoff leaves snapshots readable',t=>{
     const {s,r,tick,copy}=fixture(t);

@@ -11,7 +11,7 @@ const {gunzipSync} = require('node:zlib');
 const root=join(__dirname,'../..');
 const read=path=>readFileSync(join(root,path),'utf8');
 const scripts=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
-const source=['cpu/motion.js','cpu/rush.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
+const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
 const {createSession,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS}=new Function(
     source+'\nreturn {createSession,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
@@ -139,7 +139,7 @@ test('four seats vote to start, revive manually and with the medical skill, then
     assert.equal(JSON.stringify(s.view()),ended);
 });
 
-test('the timer starts a wave without votes and an undefended gate eventually falls',()=>{
+test('the timer starts a wave without votes and an undefended power core falls',()=>{
     const s=session();
     // Keep the human away from the lanes so the other defeat condition cannot mask gate loss.
     relocate(s.v.players[0],{x:0,y:0,z:40});
@@ -148,7 +148,8 @@ test('the timer starts a wave without votes and an undefended gate eventually fa
     for(let i=0;i<60*180&&s.v.phase!=='over';i++)s.step();
     assert.equal(s.v.phase,'over');
     assert.equal(s.v.gate,0);
-    assert(s.v.reason && s.v.players[0].hp>0);
+    assert.equal(s.v.reason,'供能核心被摧毁');
+    assert(s.v.players[0].hp>0 && s.v.alive>0);
 });
 
 test('an active solo player can defeat a real moving enemy and take damage from the horde',()=>{
@@ -248,23 +249,30 @@ if(process.argv.includes('--balance'))test('balance observations: idle versus as
 // through the concourse with movement inputs, keeping map collision enabled.
 function route(s,p,previous){
     if(s.v.wave===1)return s.route(p,{x:0,y:0,z:-75},null,true).map(q=>[q.x,q.y,q.z]);
-    if(previous===s.v.front)return [];
+    if(previous===s.v.front&&Math.hypot(p.x-s.v.focus.x,p.z-s.v.focus.z)<9)return [];
     const distance=([x,,z],q)=>Math.hypot(x-q.x,z-q.z);
     const nearest=(list,q)=>list.reduce((best,a,i)=>distance(a,q)<distance(list[best],q)?i:best,0);
     const from=s.lanes[previous][0],to=s.lanes[s.v.front][0].filter(a=>!a[1]).reverse();
     return [...from.slice(nearest(from,p)+1),...to.slice(0,nearest(to,s.v.focus)+1)];
 }
-function prepare(v,p,path,frame){
+function follow(p,path,yaw){
     while(path.length){
         const [x,,z]=path[0],d=Math.hypot(p.x-x,p.z-z);
         if(d<.4){path.shift();continue;}
-        const speed=Math.min(.47,1/d);
-        return {yaw:0,f:(p.z-z)*speed,r:(x-p.x)*speed,run:d>2.5};
+        const speed=Math.min(.47,1/d),c=Math.cos(yaw),sn=Math.sin(yaw);
+        const dx=x-p.x,dz=z-p.z;
+        return {yaw,f:(-dx*sn-dz*c)*speed,r:(dx*c-dz*sn)*speed,run:d>2.5,aim:false};
     }
+}
+function prepare(v,p,path,frame,upgrade){
+    const movement=follow(p,path,0);
+    if(movement)return movement;
     const actions=['ready'];
     if(p.shop&&frame%12===0){
         const room=type=>v.items.filter(a=>a.front===v.front&&a.type===type).length<2;
+        const next=GUNS[p.primary].upgrades[p.upgrades[p.primary]];
         if(p.stock<GUNS[p.gun].stock*.5)actions.push('buy:0');
+        else if(upgrade && next!==undefined && p.cash>=SHOP[next].cost)actions.push('buy:'+next);
         else if(v.bank<100&&!v.xl&&p.cash>=SHOP[11].cost)actions.push('buy:11');
         else if(p.cash>=SHOP[4].cost&&room('turret'))actions.push('buy:4');
         else if(p.cash>=SHOP[3].cost&&room('grid'))actions.push('buy:3');
@@ -272,7 +280,7 @@ function prepare(v,p,path,frame){
     }
     return {actions};
 }
-function campaign(seed,humans,fill,surge=false){
+function campaign(seed,humans,fill,surge=false,upgrade=false){
     const s=session(humans,fill,seed,0,surge),v=s.v,crew=v.players.filter(p=>!p.bot);
     const gateByWave=[];
     let previous=v.front,peak=0;
@@ -288,16 +296,24 @@ function campaign(seed,humans,fill,surge=false){
         const countdown=Math.ceil(v.left*60)+2;
         for(let i=0;i<countdown&&v.phase==='prep';i++){
             const inputs={};
-            for(const p of crew)inputs[p.id]=prepare(v,p,paths[p.id],i);
+            for(const p of crew)inputs[p.id]=prepare(v,p,paths[p.id],i,upgrade);
             s.step(inputs);
         }
         assert.equal(v.phase,'wave');
         assert(paths.every(path=>!path.length),'crew could not reach sector '+v.front);
+        let retreat;
         for(let i=0;i<60*180&&v.phase==='wave';i++){
             const inputs={};
             for(const p of crew){
                 if(!p.hp)continue;
                 const input=aimAtNearest(s,p);
+                // A wounded flanker can keep attacking the core for minutes
+                // while the lead player waits out of range at a remote shop.
+                if(p.id===0 && !retreat && v.time-v.coreHit<5){
+                    const core=v.items.find(a=>a.type==='core');
+                    retreat=s.route(p,{x:core.x,y:core.y,z:core.z-5},null,true)?.map(q=>[q.x,q.y,q.z]);
+                }
+                if(p.id===0 && retreat?.length)Object.assign(input,follow(p,retreat,input.yaw??0));
                 if(input.fire&&!GUNS[p.gun].auto&&i%12===0)input.actions.push('fire');
                 if(!input.fire&&p.ammo<10&&!p.reload)input.actions.push('reload');
                 if(p.hp<40&&p.med)input.actions.push('med');
@@ -311,7 +327,8 @@ function campaign(seed,humans,fill,surge=false){
         assert.notEqual(v.phase,'wave','no resolution within three minutes');
         gateByWave.push(Math.round(v.gate));
     }
-    return {seed,humans,fill,cleared:v.cleared,gateByWave,peak,kills:v.kills};
+    return {seed,humans,fill,surge,tiers:crew.map(p=>1+p.upgrades[p.primary]),
+        cleared:v.cleared,gateByWave,peak,kills:v.kills};
 }
 
 test('squad pings use the world ray, survive snapshots and expire',()=>{
@@ -346,6 +363,12 @@ if(process.argv.includes('--surge'))test('mass-wave balance observations',t=>{
 if(process.argv.includes('--balance'))test('movement, shopping and active defence through the first XL wave',t=>{
     for(const seed of seeds)for(const [humans,fill] of [[4,false],[1,true],[1,false]]){
         t.diagnostic(JSON.stringify(campaign(seed,humans,fill)));
+    }
+});
+
+if(process.argv.includes('--upgrade'))test('same active defence with weapon upgrades before deployables',t=>{
+    for(const surge of [false,true])for(const [humans,fill] of [[1,true],[4,false],[1,false]]){
+        t.diagnostic(JSON.stringify(campaign(seeds[0],humans,fill,surge,true)));
     }
 });
 

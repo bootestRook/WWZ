@@ -1,4 +1,3 @@
-const SIDEARM = 5;
 function initTrigger(p) {
     const other = GUNS[p.gun === SIDEARM ? p.primary : SIDEARM];
     p.otherAmmo = other.mag;
@@ -99,7 +98,10 @@ function predictTrigger(p,input,dt,effect) {
 function createCombat(s) {
     const v = s.v, eye = 1.66;
     const timers = new WeakMap();
-    for (const p of v.players) initTrigger(p);
+    for (const p of v.players) {
+        p.upgrades = Array(SIDEARM).fill(0);
+        initTrigger(p);
+    }
     function state(p) {
         if (!timers.has(p)) timers.set(p, {drone:0, notice:0});
         return timers.get(p);
@@ -167,6 +169,30 @@ function createCombat(s) {
         }
         return cone;
     }
+    // Pose landmarks in unscaled actor space: phase, head height, forward
+    // reach, sole height. The host never loads the vertex animation atlas.
+    const landmarks = [
+        null,
+        [[0,1.52,.21,.045]],
+        [[0,1.52,.21,.045],[.45,1.46,.34,.08],[.88,1.15,.48,.045],[1,1.50,.25,.045]],
+        [[0,1.50,.25,.045],[.30,1.27,.43,.045],[.65,1.55,-.13,.045]],
+        [[0,1.50,.25,.045],[.28,1,.54,.045],[.44,1.20,.61,.17],[.74,1.20,.61,.17],[.90,1.15,.48,.045],[1,1.50,.25,.045]],
+        [[0,1.50,.25,.045],[.20,1.20,.50,.045],[.25,1.37,.49,.045]],
+        [[0,1.50,.25,.045],[.35,1.55,-.02,.045],[.90,1.30,.50,.045]],
+        [[0,1.45,.03,.045],[1,1.50,.25,.045]],
+        [[0,1.05,.54,.045]]
+    ];
+    // Intersect a local, non-uniformly scaled sphere. Only bulky anatomy
+    // adds a volume; expanding the whole cylinder also widens the ankles.
+    function ellipsoid(x,y,z,dx,dy,dz,w,h,d) {
+        x/=w; y/=h; z/=d;
+        dx/=w; dy/=h; dz/=d;
+        const a=dx*dx+dy*dy+dz*dz, b=x*dx+y*dy+z*dz;
+        const disc=b*b-a*(x*x+y*y+z*z-1);
+        if (disc<0) return Infinity;
+        const r=Math.sqrt(disc);
+        return b+r<0 ? Infinity : Math.max(0,(b-r)/a);
+    }
     function trace(p,dx,dy,dz,wall,n,targets) {
         const ox = p.x, oy = p.y + eye, oz = p.z;
         let stop = wall;
@@ -178,19 +204,35 @@ function createCombat(s) {
             const middle = y+.94*k, along = x*dx + middle*dy + z*dz;
             if (along < 0 || along > stop+1.15*k) continue;
             if (x*x + middle*middle + z*z - along*along > 1.32*k*k) continue;
-            const leanX = -Math.sin(e.yaw)*k, leanZ = -Math.cos(e.yaw)*k;
-            // Mean head centre over the three run cycles. Match the upper-body
-            // offset in render/crowd.js while the infected reels from a hit.
-            const flinch = e.hit/.18, reach = .345-.176*flinch;
-            const hx = x+reach*leanX+.043*flinch*leanZ, hy = y+(1.49-.046*flinch)*k;
-            const hz = z+reach*leanZ-.043*flinch*leanX;
+            const sin=Math.sin(e.yaw), cos=Math.cos(e.yaw);
+            const leanX = -sin*k, leanZ = -cos*k;
+            let height=1.49, reach=.345, sole=.045;
+            const action=e.action|0, keys=landmarks[action];
+            if (keys) {
+                let phase=e.action-action;
+                if (action===7) phase*=phase;
+                let j=0;
+                while (j+1<keys.length && keys[j+1][0]<=phase) j++;
+                const a=keys[j], b=keys[j+1]||a;
+                const u=a===b ? 0 : (phase-a[0])/(b[0]-a[0]);
+                const t=u*u*(3-2*u);
+                height=a[1]+t*(b[1]-a[1]);
+                reach=a[2]+t*(b[2]-a[2]);
+                sole=a[3]+t*(b[3]-a[3]);
+            }
+            const flinch = e.hit/.18, face = reach-.176*flinch;
+            const side = .043*flinch-(action===5 ? .08 : 0);
+            const hx = x+face*leanX+side*leanZ, hy = y+(height-.046*flinch)*k;
+            const hz = z+face*leanZ-side*leanX;
             const h = hx*dx+hy*dy+hz*dz;
             const margin = Math.min(.085,along*.001);
             const headRadius = .218*k+margin;
             const disc = headRadius*headRadius - (hx*hx+hy*hy+hz*hz-h*h);
             const ht = disc >= 0 && h >= 0 ? Math.max(0,h-Math.sqrt(disc)) : Infinity;
 
-            const cx = x+.09*leanX, cz = z+.09*leanZ, radius = .32*k+margin;
+            const torso=keys ? .36*reach : .09;
+            const cx = x+torso*leanX, cz = z+torso*leanZ;
+            const radius = (e.kind===2 ? .285 : e.kind===5 ? .30 : .32)*k+margin;
             const hor = cx*dx+cz*dz;
             const radial = cx*cx+cz*cz-radius*radius;
             const d = hor*hor-flat*radial;
@@ -199,7 +241,7 @@ function createCombat(s) {
                 const root = Math.sqrt(Math.max(0,d));
                 const enter = flat > 1e-8 ? (hor-root)/flat : -Infinity;
                 const leave = flat > 1e-8 ? (hor+root)/flat : Infinity;
-                const feet = y+.045*k, upper = y+1.395*k;
+                const feet = y+sole*k, upper = y+(height-.095)*k;
                 if (Math.abs(dy) < 1e-8) {
                     if (feet <= 0 && upper >= 0 && leave >= 0) bt = Math.max(0,enter);
                 } else {
@@ -207,6 +249,22 @@ function createCombat(s) {
                     const first = Math.max(0,enter,Math.min(top,bottom));
                     if (first <= Math.min(leave,Math.max(top,bottom))) bt = first;
                 }
+            }
+            if (e.kind===3 || e.kind===6 || e.kind===7 && e.hp>v.infectedHp[7]*.55) {
+                // Local +X is the shield arm and -Z points forward. A single
+                // contact wins even where armour and flesh overlap.
+                const lx=x*cos-z*sin, lz=x*sin+z*cos, vx=dx*cos-dz*sin, vz=dx*sin+dz*cos;
+                let extra;
+                if (e.kind===3)
+                    extra=ellipsoid(lx-side*k,y+(height-.20)*k,lz-.61*reach*k,vx,dy,vz,
+                        .44*k+margin,.20*k+margin,.29*k+margin);
+                else if (e.kind===6)
+                    extra=ellipsoid(lx,y+.68*height*k,lz-(.12+.36*reach)*k,vx,dy,vz,
+                        .35*k+margin,.32*k+margin,.36*k+margin);
+                else
+                    extra=ellipsoid(lx+.12*k,y+.70*height*k,lz-(.22+.53*reach)*k,vx,dy,vz,
+                        .35*k+margin,.36*k+margin,.15*k+margin);
+                bt=Math.min(bt,extra);
             }
             const distance = Math.min(ht,bt);
             if (distance >= wall || distance > stop) continue;
@@ -226,17 +284,21 @@ function createCombat(s) {
     }
     // The optional mass-wave rule couples a direct hit to nearby targets.
     // One discharge per cooldown, including multi-contact and scatter shots.
-    function pulse(p,t,origin) {
+    function pulse(p,t,origin,tier) {
         const hits=[];
         for (const e of s.horde.near(origin.x,origin.z,6)) {
-            if (Math.abs(e.y-origin.y)>2.5 || !s.clear(origin,e)) continue;
-            s.horde.damage(e,65,p);
+            // The pulse spreads out from the first contact. It must not
+            // double the damage to the runner under the crosshair.
+            if (e===origin || Math.abs(e.y-origin.y)>2.5 || !s.clear(origin,e)) continue;
+            s.horde.damage(e,[48,70,112][tier],p);
             hits.push(Math.round(e.x*10),Math.round((e.y+1)*10),Math.round(e.z*10));
             if (hits.length===(p.bot ? 24 : 36)) break;
         }
         if (!hits.length) return;
         const humans=v.players.filter(q=>!q.bot).length;
-        t.pulse=v.time+(p.bot ? 1.5 : .38+.12*(humans-1));
+        // Early pulses need repeated hits against fresh runners. Shorter
+        // intervals sustain suppression during thousand-strong waves.
+        t.pulse=v.time+(p.bot ? 1.5 : (tier===2 ? .38 : .19)*(1+.32*(humans-1)));
         s.emit({type:'pulse',pid:p.id,x:origin.x,y:origin.y,z:origin.z,hits});
     }
     // Each directly struck actor gets one mark: ID, contact XYZ in cm,
@@ -255,12 +317,32 @@ function createCombat(s) {
         points[i+2] = Math.round((p.y+eye+dy*c.distance)*100);
         points[i+3] = Math.round((p.z+dz*c.distance)*100);
     }
+    const strikes = [];
+    function scatterPower(distance) {
+        return 1-.65*Math.min(1,Math.max(0,(distance-6)/16));
+    }
+    function detonate(shot,p,stage,ray) {
+        const {tx:x,ty:y,tz:z}=shot, {radius,power}=stage;
+        shot.blast=[x,y,z,radius];
+        // Sight lines start just off the surface on the shooter's side.
+        // clear() traces from chest height, so convert the contact to feet.
+        const origin={x:x-rays[ray]*.02,y:y-1.05-rays[ray+1]*.02,z:z-rays[ray+2]*.02};
+        const damage=power*scatterPower(rays[ray+3]);
+        for (const e of s.horde.near(x,z,radius)) {
+            const d2=(e.x-x)**2+(e.y+1.05*e.scale-y)**2+(e.z-z)**2;
+            if (d2>=radius*radius || !s.clear(origin,e)) continue;
+            const killed=s.horde.damage(e,damage*(1-d2/(radius*radius)),p);
+            shot.splash=true;
+            if (killed) shot.splashKill=true;
+        }
+    }
     function shoot(p,t,g,seq,bloom) {
         const moving = Math.min(1,Math.hypot(p.vx,p.vz)/6);
         const scatter = g.pellets > 1;
         const spread = g.spread*(scatter ? (p.aim ? .7 : 1) :
             (p.aim ? .3 : 1)*(.42 + 1.35*bloom + .48*moving + (p.grounded ? 0 : .75)));
-        let impacts, head = false, tx,ty,tz,origin;
+        const tier=p.gun===SIDEARM ? 0 : p.upgrades[p.gun];
+        let impacts, head = false, tx,ty,tz,origin,blastRay=-1;
         let range = 0;
         const rot = s.rand()*Math.PI*2;
         for (let i=0;i<g.pellets;i++) {
@@ -278,25 +360,40 @@ function createCombat(s) {
         // The central ray defines the cone. Use the farthest unobstructed
         // distance so a nearby corner never hides a valid outer pellet.
         const targets = candidates(p,rays[0],rays[1],rays[2],range,scatter ? spread : 0);
+        // Resolve every ray before applying damage. A runner killed by the
+        // first pellets still stops this same shell's remaining pellets.
+        strikes.length=0;
         for (let i=0;i<4*g.pellets;i+=4) {
             const dx = rays[i], dy = rays[i+1], dz = rays[i+2];
             const dist = trace(p,dx,dy,dz,rays[i+3],1+g.pierce,targets);
-            if (!i || (!impacts && contacts.length)) {
+            if (!i || (blastRay<0 && dist<180)) {
                 tx = p.x+dx*dist;
                 ty = p.y+eye+dy*dist;
                 tz = p.z+dz*dist;
+                if (dist<180) blastRay=i;
             }
-            for (const c of contacts) {
-                origin ??= c.e;
-                head ||= c.head;
-                const damage = g.damage*(c.head ? 2.6 : 1);
-                const killed = s.horde.damage(c.e,damage,p,c.head);
-                impact(impacts ??= [],p,c,dx,dy,dz,killed);
+            if (contacts.length>g.pierce) rays[i+3]=contacts[g.pierce].distance;
+            for (let j=0;j<contacts.length;j++) {
+                const c=contacts[j];
+                c.ray=i;
+                c.factor=scatter ? scatterPower(c.distance) : [.68,.8,.94][tier]**j;
+                strikes.push(c);
             }
         }
-        if(v.surge && (!p.bot || v.flank) && origin && v.time>=(t.pulse||0)) pulse(p,t,origin);
+        for (const c of strikes) {
+            if (c.e.hp<=0) continue;
+            origin ??= c.e;
+            head ||= c.head;
+            const headMultiplier=scatter ? 1.6 : c.e.kind===0 ? 5 : 2.6;
+            const damage=g.damage[tier]*c.factor*(c.head ? headMultiplier : 1);
+            const killed=s.horde.damage(c.e,damage,p,c.head,true);
+            impact(impacts ??= [],p,c,rays[c.ray],rays[c.ray+1],rays[c.ray+2],killed);
+        }
         const shot = {type:'shot',pid:p.id,seq,gun:p.gun,x:p.x,y:p.y+eye,z:p.z,tx,ty,tz,hit:!!impacts,head};
         if (impacts) shot.impacts = impacts;
+        if (g.blast && blastRay>=0) detonate(shot,p,g.blast[tier],blastRay);
+        if (v.surge && (!p.bot || v.flank) && origin && v.time>=(t.pulse||0)) pulse(p,t,origin,tier);
+        s.surfaces?.shot(shot,rays,g.pellets);
         s.emit(shot);
     }
 
@@ -307,7 +404,7 @@ function createCombat(s) {
             const x = e.x-p.x, z = e.z-p.z;
             if (Math.abs(e.y-p.y) > 1.6 || x*fx+z*fz < .28*Math.hypot(x,z) || !s.clear(p,e)) continue;
             e.stun = Math.max(e.stun,.56);
-            s.horde.damage(e,p.role === 6 ? 96 : 58,p);
+            s.horde.damage(e,p.role === 6 ? 116 : 58,p);
             if (++count === (p.role === 6 ? 7 : 4)) break;
         }
         s.emit({type:'melee',pid:p.id,x:p.x,y:p.y,z:p.z,hit:count>0});
@@ -315,18 +412,20 @@ function createCombat(s) {
     function shock(p) {
         const close = p.role === 6;
         let x=p.x, y=p.y+1, z=p.z;
+        let hit = false;
         if (!close) {
             const dx = -Math.sin(p.yaw)*Math.cos(p.pitch), dy = Math.sin(p.pitch);
             const dz = -Math.cos(p.yaw)*Math.cos(p.pitch);
             const wall = s.trace.shot(p.x,p.y+eye,p.z,dx,dy,dz,105);
-            const d = Math.max(0,trace(p,dx,dy,dz,wall,1,candidates(p,dx,dy,dz,wall))-.18);
+            const contact=trace(p,dx,dy,dz,wall,1,candidates(p,dx,dy,dz,wall));
+            hit=contact<105;
+            const d = Math.max(0,contact-.18);
             x += dx*d;
             y = p.y+eye+dy*d;
             z += dz*d;
         }
         const radius = close ? 6 : 8;
         const origin = {x,y:y-1,z};
-        let hit = false;
         for (const e of s.horde.near(x,z,radius)) {
             const distance = Math.hypot(e.x-x,e.y+1-y,e.z-z);
             if (distance > radius || !s.clear(origin,e)) continue;
@@ -334,7 +433,7 @@ function createCombat(s) {
                 e.repel = .55;
                 e.stun = 1.25;
             }
-            s.horde.damage(e,close ? 68 : 235-15*distance,p);
+            s.horde.damage(e,close ? 116 : 235-15*distance,p);
             hit = true;
         }
         if (hit) s.emit({type:'blast',pid:p.id,x,y,z,radius});
@@ -352,7 +451,7 @@ function createCombat(s) {
             }
         }
         if (!target) return;
-        s.horde.damage(target,54,p);
+        s.horde.damage(target,96,p);
         s.emit({type:'shot',pid:p.id,gun:1,drone:true,x:p.x,y:p.y+2.14,z:p.z,
             tx:target.x,ty:target.y+1,tz:target.z,hit:true,head:false});
     }

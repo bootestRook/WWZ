@@ -19,7 +19,7 @@ function createEconomy(s) {
         v.items.push(a);
         return a;
     }
-    item('gate','登船闸门',[0,1.5]);
+    item('core','供能核心',[CORE.x,CORE.z,CORE.y]);
     for (const [x,z,yaw] of [
         [-5.7,-21,-Math.PI/2],[-6.5,-77,-Math.PI/2],[-68,-13,Math.PI],
         [67,-18,0],[-76.5,-28.5,-Math.PI/2],[76.5,-28.5,Math.PI/2]
@@ -27,6 +27,16 @@ function createEconomy(s) {
 
     function remove(a) {
         v.items.splice(v.items.indexOf(a),1);
+    }
+    function supply(type,site,value) {
+        const {x,y,z,yaw,lift,district}=site;
+        const name = type==='ammo' ? '弹药箱' : type==='med' ? '医疗箱' :
+            district==='relief' ? '分诊楼救援箱' : value>50 ? '救援物资箱' : '物资箱';
+        const box=item(type,name,[x,z,y],yaw);
+        box.lift=lift;
+        if (type==='cache') box.value=value;
+        if (district==='relief') box.med=1;
+        loot.push(box);
     }
 
     function refresh() {
@@ -60,14 +70,7 @@ function createEconomy(s) {
                 const site = options[Math.floor(s.rand()*options.length)];
                 pool.splice(pool.indexOf(site),1);
                 stocked.add(site);
-                const {x,y,z,yaw,lift} = site;
-                const name = type==='ammo' ? '弹药箱' : type==='med' ? '医疗箱' :
-                    district==='relief' ? '分诊楼救援箱' : value>50 ? '救援物资箱' : '物资箱';
-                const box = item(type,name,[x,z,y],yaw);
-                box.lift = lift;
-                if (type==='cache') box.value = value;
-                if (district==='relief') box.med = 1;
-                loot.push(box);
+                supply(type,site,value);
             }
             return true;
         }
@@ -86,6 +89,13 @@ function createEconomy(s) {
                 const medical = points.filter(a=>a.scene==='aid'||a.scene==='tent').length>=2;
                 stock(district,['cache',medical?'med':'ammo'],medical?90:65);
             }
+        }
+        // The longer routes always have supplies, including during prep.
+        // Keep the large rewards at the original crash and evacuation sites.
+        for (const a of s.world.outposts||[]) {
+            if (v.players.some(p=>Math.abs(p.y-a.y)<2 && (p.x-a.x)**2+(p.z-a.z)**2<3.5**2)) continue;
+            const roll=s.rand();
+            supply(roll<.58?'cache':roll<.82?'ammo':'med',a,a.y< -2.5?45:30);
         }
         previous = stocked;
     }
@@ -174,6 +184,8 @@ function createEconomy(s) {
     function buy(p,index) {
         const offer = SHOP[index];
         if (!offer) return;
+        if (offer.gun!==undefined &&
+            (p.primary!==offer.gun || p.upgrades[offer.gun]!==offer.from)) return;
         if (p.cash<offer.cost) return note(p,'物资不足 · 还需 '+(offer.cost-p.cash));
         let text = offer.name;
         if (index===0) {
@@ -184,7 +196,8 @@ function createEconomy(s) {
             if (p.med>=3) return note(p,'医疗包已满');
             p.med++;
         } else if (index===2) {
-            if (v.gate>=100) return note(p,'闸门完好');
+            if (v.gate>=100) return note(p,'核心完好');
+            if (coreUnderAttack(v)) return note(p,'核心受袭，脱离攻击 5 秒后可维修');
             v.gate = Math.min(100,v.gate+25);
         } else if (index<=5) {
             if (!deploy(p,index)) return note(p,'该防区的'+offer.name+'已满');
@@ -192,9 +205,12 @@ function createEconomy(s) {
         } else if (index<=10) {
             if (p.primary===index-6) return note(p,'已携带此武器');
             s.combat.equip(p,index-6);
-        } else {
+        } else if (index===11) {
             if (v.bank>=100) return note(p,'应急蓄能已满');
             v.bank = Math.min(100,v.bank+25);
+        } else {
+            p.upgrades[offer.gun]++;
+            text=gunName(p,offer.gun);
         }
         p.cash -= offer.cost;
         note(p,text+'　−'+offer.cost);
@@ -222,7 +238,7 @@ function createEconomy(s) {
                 if (v.time >= (e.nextShock || 0)) {
                     e.nextShock = v.time+.42;
                     a.hp = Math.max(0,a.hp-1);
-                    if (s.horde.damage(e,18,owner(f))) break;
+                    if (s.horde.damage(e,32,owner(f))) break;
                 }
             }
         }
@@ -242,7 +258,7 @@ function createEconomy(s) {
         if (!target) return;
         a.hp--;
         a.yaw = Math.atan2(a.x-target.x,a.z-target.z);
-        s.horde.damage(target,32,owner(f));
+        s.horde.damage(target,54,owner(f));
         s.emit({type:'shot',pid:-1,gun:0,turretId:a.id,x:a.x,y:a.y+1.16,z:a.z,
             tx:target.x,ty:target.y+1,tz:target.z,hit:true,head:false});
     }

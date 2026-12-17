@@ -7,6 +7,7 @@ geometry in a model is instanced together, including glass and damaged trim.
 from math import cos, hypot, pi, sin, tau
 from random import Random
 
+from auto_cars import Coachwork, Panels
 from boulevard import Mesh
 from export_world import point
 
@@ -40,7 +41,7 @@ def hull(m, color, *rows, steps=3, x0=0):
     m.face(color,*last)
 
 
-def panel(m, axis, depth, center, y, w, h, color, radius=.02, trim=None, edge=.019, lean=0):
+def panel(m, axis, depth, center, y, w, h, color, radius=.02, trim=None, edge=.019, lean=0, part=None):
     """Raised or glazed insert with a chamfered surround, in a side or end panel."""
     sign = 1 if axis>0 else -1
 
@@ -58,7 +59,10 @@ def panel(m, axis, depth, center, y, w, h, color, radius=.02, trim=None, edge=.0
         b = ring(max(.002,r-edge),edge,.009)
         m.join(trim,b,a)
         a = b
+    start = len(m.data['c'])
     m.face(color,*a)
+    if part:
+        m.mark(start, part)
 
 
 def rod(m, color, a, b, r, sides=6):
@@ -222,7 +226,8 @@ def windscreen(m, w, bottom, top, df, dt, cracked=False):
     mid=(bottom+top)*.5
     lean=(dt-df)/(top-bottom)
     d=(dt+df)*.5
-    panel(m,-2,d+.008,0,mid,2*w,top-bottom,SMOKE,.099,INK,.048,lean)
+    panel(m,-2,d+.008,0,mid,2*w,top-bottom,SMOKE,.099,INK,.048,lean,'front')
+    start = len(m.data['c'])
 
     def pane(u,v):
         return (u,v,-d-(v-mid)*lean-.041)
@@ -254,6 +259,7 @@ def windscreen(m, w, bottom, top, df, dt, cracked=False):
                 delta=.005 if i<2 else .0023
                 m.face('#a8b0a7',p0,q,pane(p0[0]-v*delta,p0[1]+u*delta))
                 p0=q
+    m.mark(start, 'front')
     for s in SIDES:
         x=s*w*.494
         y=bottom+.071
@@ -285,7 +291,7 @@ def hazard_stripe(m,s,x,y,z,n):
 
 def van(medical=False):
     """Semi-forward cab, bonnet, split rear doors and a separate roof moulding."""
-    m=Mesh()
+    m=Panels()
     w,d,h=(1.068,2.85,2.57) if medical else (1.002,2.7,2.15)
     paint='#d1cdbd' if medical else '#a39981'
     stripes=MAROON if medical else '#485c60'
@@ -300,14 +306,17 @@ def van(medical=False):
          (.393,w-.007,-d-.058,-d+.345,.173),(.532,w+.005,-d-.041,-d+.349,.156))
     hull(m,TRIM,(.284,w-.068,d-.3,d+.028,.091),(.362,w,d-.3,d+.065,.124),
          (.493,w+.001,d-.3,d+.003,.117))
+    start = len(m.data['c'])
     hull(m,paint,(.889,w,-d+.004,d-.064,.142),(.987,w,-d+.044,d-.064,.143),
          (1.029,w-.006,-d+.116,d-.064,.141),(1.118,w-.011,-d+.434,d-.064,.114),
          (1.983,w-.084,-d+1.015,d-.083,.111),
          (h-.095,w-.091,-d+1.05,d-.125,.127),(h-.034,w-.134,-d+1.113,d-.175,.164),
          (h,w-.229,-d+1.17,d-.247,.152))
+    m.mark(start, '$skin')
     windscreen(m,w-.152,1.119,1.964,d-.433,d-1.001,True)
     mirrors(m,w,-d+1.011,1.506,.317)
     for s in SIDES:
+        side = 'left' if s < 0 else 'right'
         for j in range(2):
             dz=1.018-d+j*.027
             rod(m,paint,(s*(w-.033),1.105,.489-d+j*.03),
@@ -318,7 +327,9 @@ def van(medical=False):
         for tint,i,offset in ((INK,0,.006),(GLASS,.035,.01)):
             quad=[jamb(1.125+i,.647+i,offset),jamb(1.124+i,2.117-i,offset),
                   jamb(1.943-i,2.117-i,offset),jamb(1.943-i,1.152+i,offset)]
+            start = len(m.data['c'])
             m.face(tint,*(quad if s>0 else reversed(quad)))
+            m.mark(start, side+'0' if tint==GLASS else '$skin')
         rod(m,TRIM,jamb(1.117,1.189,.02),jamb(1.976,1.232,.02),.022)
         # Moulded curb strip, rear sidelight and pressed door recesses.
         m.box(stripes,s*(w+.001),.928,.027,.017,.123,d*2-.49)
@@ -343,17 +354,19 @@ def van(medical=False):
             for j in range(6):
                 m.box(TRIM,s*(w+.001),1.393+.062*j,-.254,.028,.025,.281)
         else:
-            panel(m,s,w-.039,.407,1.52,1.849,.799,GLASS,.066,INK,.061,-.0844)
+            panel(m,s,w-.039,.407,1.52,1.849,.799,GLASS,.066,INK,.061,-.0844,side+'1')
             panel(m,s,w-.035,1.913,1.508,1.048,.789,'#918972',.05,STEEL,.024,-.0844)
             for j in range(6):
                 panel(m,s,w-.019-j*.0046,1.899,1.527+j*.055,.653,.03,TRIM)
             if s>0:
+                start = len(m.data['c'])
                 impact(m,s,w-.007,.591,1.534,.372,8)
+                m.mark(start, side+'1')
         # Split doors, lights, lock, hinges and high-mounted marker lights.
         x=s*(w-.167)*.5
         panel(m,2,d-.074,x,1.27 if not medical else 1.416,
-              w-.171,1.534 if not medical else 1.831,paint,.051,TRIM,.017)
-        panel(m,2,d-.067,x,1.524,w-.237,.573,GLASS,.044,INK,.037)
+              w-.171,1.534 if not medical else 1.831,paint,.051,TRIM,.017,part='$skin')
+        panel(m,2,d-.067,x,1.524,w-.237,.573,GLASS,.044,INK,.037,part='rear'+side)
         panel(m,2,d-.052,x,.812,w-.312,.495,paint,.035,STEEL,.016)
         panel(m,2,d-.034,x,.935,w-.161,.109,stripes)
         for y in (.714,1.893):
@@ -420,7 +433,7 @@ def seat(m,x,z,level):
 
 def bus(shell=False):
     """Low-floor route bus. The two breaches on the transfer bus stay passable."""
-    m=Mesh()
+    m=Panels()
     paint='#bcb5a2'
     accent='#983d27' if shell else '#21555a'
     w=1.3 if shell else 1.229
@@ -440,7 +453,9 @@ def bus(shell=False):
         chassis(m,w,-5.61,5.61,1.116,zs,.48)
         skirts(m,w,-5.469,5.469,1.12,zs,.48,paint)
         hull(m,paint,(1.113,w,-5.709,5.703,.23),(1.239,w,-5.712,5.712,.233))
+        start = len(m.data['c'])
         m.box('#181b1c',0,1.88,0,1.026,1.34,10.55)
+        m.mark(start, '$aisle')
     for s in SIDES:
         if shell:
             # Wheel housings stop at the event bus floor, leaving its aisle clear.
@@ -475,11 +490,13 @@ def bus(shell=False):
             bays=[(-4.625+j*1.836,1.836,j==1+(s>0)) for j in range(6)]
             for j in range(7):
                 seat(m,s*.846,-3.77+j*1.25,level)
-        for z,span,broken in bays:
+        for index,(z,span,broken) in enumerate(bays):
+            bay = ('left' if s < 0 else 'right') + str(index)
             # Rubber bands are inset on the return, not painted over the crossing.
             m.box(INK,s*(w-.044),1.964,z-span*.5+.037,.108,1.538,.096)
             m.box(TRIM,s*(w-.018),2.456,z,.077,.046,span-.05)
             if broken:
+                start = len(m.data['c'])
                 for j in range(11):
                     v=z-span*.456+j*span*.081
                     a=(s*(w-.034),2.465,v)
@@ -487,12 +504,13 @@ def bus(shell=False):
                     c=(s*(w-.036),2.447-.179*(.5+.5*sin(58*j+z)),v+span*.048)
                     m.face(PALE,a,b,c)
                     m.face(SMOKE,b,a,c)
+                m.mark(start, bay)
                 m.box(TRIM,s*(w-.051),1.249,z,.138,.068,span-.045)
             else:
-                panel(m,s,w-.043,z,1.856,span-.075,1.217,GLASS,.047,INK,.036)
-                panel(m,-s,-w+.05,z,1.865,span-.056,1.247,SMOKE)
-            panel(m,s,w-.038,z,2.578,span-.063,.226,SMOKE,.027,INK,.025)
-            panel(m,-s,-w+.05,z,2.578,span-.063,.226,SMOKE)
+                panel(m,s,w-.043,z,1.856,span-.075,1.217,GLASS,.047,INK,.036,part=bay)
+                panel(m,-s,-w+.05,z,1.865,span-.056,1.247,SMOKE,part=bay)
+            panel(m,s,w-.038,z,2.578,span-.063,.226,SMOKE,.027,INK,.025,part=bay+'top')
+            panel(m,-s,-w+.05,z,2.578,span-.063,.226,SMOKE,part=bay+'top')
             m.box(TRIM,s*(w-.012),1.219,z,.067,.06,span)
             m.box(LIP,s*(w+.02),1.178,z,.022,.021,span)
             m.box(TRIM,s*(w+.005),1.084,z-span*.5,.014,.175,.017)
@@ -515,14 +533,15 @@ def bus(shell=False):
             seat(m,s*.659,4.914,.258)
         m.box(INK,s*(w-.037),1.957,5.419,.097,1.458,.172)
         if not shell:
-            for z in (-4.668,.053):
+            for door,z in enumerate((-4.668,.053)):
                 if s<0:
                     continue
                 for i in SIDES:
                     a=z+i*.349
-                    panel(m,s,w+.022,a,1.517,.701,2.351,INK,.032)
-                    for y in (1.052,2.094):
-                        panel(m,s,w+.039,a,y,.545,.928,SMOKE,.079,STEEL,.023)
+                    panel(m,s,w+.022,a,1.517,.701,2.351,INK,.032,part='$skin')
+                    for j,y in enumerate((1.052,2.094)):
+                        pane = 'door'+str(door*4+(i+1)+j)
+                        panel(m,s,w+.039,a,y,.545,.928,SMOKE,.079,STEEL,.023,part=pane)
                 m.box(STEEL,s*(w+.038),1.522,z,.042,2.343,.057)
             for j in range(10):
                 m.box(TRIM,s*(w+.006),.748,4.138+.102*j,.027,.446,.039)
@@ -569,13 +588,13 @@ def bus(shell=False):
                     panel(m,2,5.764,t*(w-.212),.638+.134*j,.108,.099,color)
         plate(m,s,5.778,.574,0,True)
     windscreen(m,w-.119,1.194,2.7,5.755,5.599,True)
-    panel(m,2,-5.535,0,1.971,2*w-.211,1.452,SMOKE,.063,INK,.037,.104)
+    panel(m,2,-5.535,0,1.971,2*w-.211,1.452,SMOKE,.063,INK,.037,.104,'front')
     panel(m,-2,5.619,0,2.875,1.867,.274,INK,.039)
     for j in range(11):
         m.box('#a37035',-.567+.103*j,2.861,-5.631,.054,.017*(1+j%3),.015)
     lights(m,5.748,.735,w-.371,True)
-    panel(m,2,5.664,0,1.956,w*2-.238,1.523,SMOKE,.061,INK,.065)
-    panel(m,-2,-5.575,0,1.956,w*2-.238,1.523,GLASS,.061,INK,.065)
+    panel(m,2,5.664,0,1.956,w*2-.238,1.523,SMOKE,.061,INK,.065,part='rear')
+    panel(m,-2,-5.575,0,1.956,w*2-.238,1.523,GLASS,.061,INK,.065,part='rear')
     panel(m,2,5.708,0,2.866,1.787,.202,TRIM,.072)
     for j in range(4):
         m.box(TRIM,0,.71+.065*j,5.754,1.392,.036,.033)
@@ -587,7 +606,7 @@ def bus(shell=False):
 
 def truck():
     """Cab-over delivery truck, corrugated sides and a recessed, unloaded tail."""
-    m=Mesh()
+    m=Panels()
     w=1.148
     paint='#939887'
     zs=(-2.64,2.35)
@@ -598,9 +617,11 @@ def truck():
          (1.122,w,-3.728,-3.249,.153))
     hull(m,TRIM,(.318,w-.052,-3.798,-3.471,.117),
          (.484,w+.017,-3.808,-3.461,.131),(.679,w+.017,-3.804,-3.476,.144))
+    start = len(m.data['c'])
     hull(m,paint,(1.119,w,-3.747,-1.72,.161),(1.473,w,-3.71,-1.716,.158),
          (2.411,w-.058,-3.372,-1.747,.141),(2.54,w-.048,-3.419,-1.73,.132),
          (2.636,w-.144,-3.292,-1.851,.159))
+    m.mark(start, '$skin')
     windscreen(m,.995,1.483,2.398,3.713,3.382)
     mirrors(m,w,-3.337,1.976,.526)
     panel(m,-2,3.76,0,1.062,1.297,.579,INK,.103)
@@ -615,7 +636,9 @@ def truck():
             for z,y in ((-3.524+pad,1.488+pad),(-1.917-pad,1.488+pad),
                         (-1.917-pad,2.387-pad),(-3.234+pad,2.387-pad)):
                 corners.append((s*(w+o-.062*(y-1.477)),y,z))
+            start = len(m.data['c'])
             m.face(tint,*(corners if s>0 else reversed(corners)))
+            m.mark(start, ('left0' if s<0 else 'right0') if tint==GLASS else '$skin')
         rod(m,TRIM,(s*(w+.027),1.49,-3.013),(s*(w-.027),2.393,-3.013),.025)
         panel(m,s,w+.019,-2.649,1.379,1.732,.086,TEAL)
         panel(m,s,w+.018,-2.081,1.225,.21,.071,INK)
@@ -741,7 +764,15 @@ def container(opened):
 
 def wreck(source, half, length, height):
     """Dented near-side wing and a sagging roof. Keep the tyres on the ground."""
-    data = source.data
+    # Keep the undeformed sections for cutting the door openings. Applying
+    # the dent last keeps the seals and both sides of a pane registered.
+    mesh = Coachwork(deform(source.data, half, length, height))
+    mesh.rest = source.data
+    mesh.profile = half, length, height
+    return mesh
+
+
+def deform(data, half, length, height):
     v = list(data['v'])
     for i in range(0,len(v),3):
         x,y,z = v[i:i+3]

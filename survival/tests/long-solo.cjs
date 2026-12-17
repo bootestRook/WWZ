@@ -20,7 +20,7 @@ function load(page){
         return gunzipSync(Buffer.from(html.slice(start,end),'base64')).toString('utf8');
     }
     const sim=unpack('sim'),scene=unpack('scene');
-    return {...new Function(sim+'\nreturn {createSession,deployTeam,createTrace,createLanes,createWayfinder,actorData};')(),
+    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,createTrace,createLanes,createWayfinder,actorData};')(),
         world:JSON.parse(scene),simHash:hash(sim),sceneHash:hash(scene)};
 }
 
@@ -45,7 +45,7 @@ function run(opt){
     assert(v.phase==='prep'&&v.wave===1&&v.surge===surge);
     assert.equal(v.players.length,4);
     assert(v.players.every((p,i)=>p.id===i&&p.bot===(i!==0)));
-    const pilot=createPilot(game.createLanes(),game.createTrace(game.world.objects),0,1,game.createWayfinder);
+    const pilot=createPilot(game.createLanes(),game.createTrace(game.defenceObjects(game.world.objects)),0,1,game.createWayfinder);
     const started=performance.now();
     const elapsed=()=>round((performance.now()-started)/1000);
     function log(record){

@@ -21,8 +21,8 @@ function fire(gun,enemies,{pitch=-.16,bot=false,surge=false,drone=false,wall}={}
     const s = {v,enemies,trace,clear:()=>true,rand:()=>0,emit:e=>v.events.push(e),
         horde:{
             near:(x,z,r)=>enemies.filter(e=>e.hp>0 && Math.hypot(e.x-x,e.z-z)<=r),
-            damage(e,amount,p,head) {
-                contacts.push([e.id,head]);
+            damage(e,amount,p,head,direct) {
+                if (direct) contacts.push([e.id,head]);
                 e.hp=Math.max(0,e.hp-amount);
                 e.hit=.18;
                 return e.hp===0;
@@ -52,7 +52,8 @@ test('六种装备与电脑队友均有真实接触点，身体和头部分别�
 });
 
 test('散射按目标合并，后来的头部优先，后续身体致死保留头部接触点',()=>{
-    const {shot,contacts,v} = fire(2,[foe(12,-4,100),foe(19,-4,200,.42)],{pitch:-.115});
+    // Offset the second actor to catch an outer pellet, not penetration.
+    const {shot,contacts,v} = fire(2,[foe(12,-5,40),foe(19,-5,200,.42)],{pitch:Math.atan2(-.45,5)});
     assert.equal(v.events.length,1);
     const a = contacts.filter(([id])=>id===12);
     const b = contacts.filter(([id])=>id===19);
@@ -86,10 +87,10 @@ test('空射、墙后目标和设备不生成射击接触点，连锁不冒充�
     assert(v.events.some(e=>e.drone && e.hit && !('impacts' in e)));
     assert.equal(shot.impacts.length,5);
     assert.equal(shot.impacts[0],1);
-    const crowd=[foe(33,-4,65),foe(34,-4,60,2)];
+    const crowd=[foe(33,-4,90),foe(34,-4,20,2),foe(35,-4,90,-2)];
     const surge=fire(5,crowd,{surge:true});
     assert(surge.v.events.some(e=>e.type==='pulse'));
-    assert(crowd.every(e=>!e.hp));
+    assert.deepEqual(crowd.map(e=>e.hp),[64,0,42]);
     assert.deepEqual(surge.shot.impacts,[33,0,108,-359,4]);
 });
 

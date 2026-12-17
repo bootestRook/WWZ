@@ -6,7 +6,7 @@ const {readFileSync,readdirSync}=require('node:fs');
 const {join}=require('node:path');
 const {gunzipSync}=require('node:zlib');
 const scripts=readdirSync(join(__dirname,'../sim')).filter(f=>f.endsWith('.js'));
-const code=['../../cpu/motion.js','../../cpu/rush.js',...scripts.map(f=>'../sim/'+f)]
+const code=['../../cpu/motion.js','../../cpu/rush.js','../../cpu/voxels.js',...scripts.map(f=>'../sim/'+f)]
     .map(f=>readFileSync(join(__dirname,f),'utf8')).join('\n');
 const {createSession,createHorde,createLanes,createMotion,createTrace,encodeState,decodeState}=new Function(code+
     '\nreturn {createSession,createHorde,createLanes,createMotion,createTrace,encodeState,decodeState};')();
@@ -85,8 +85,8 @@ test('一击倒地也会惊动附近同伴，隔街的另一群不联动',()=>{
     s.run(60);
     assert(s.enemies.every(e=>!e.target));
     const victim=s.enemies[0];
-    assert(s.horde.damage(victim,50,p));
-    assert(!s.horde.damage(victim,50,p));
+    assert(s.horde.damage(victim,victim.maxHp,p));
+    assert(!s.horde.damage(victim,victim.maxHp,p));
     s.run(18);
     assert.equal(s.v.roamKills,1);
     assert.equal(s.v.roaming,7);
@@ -106,7 +106,7 @@ test('近处打空也会惊动可见散群，隔墙和远处不响应',()=>{
     assert(s.enemies.every(e=>(e.target===p)===(e.roamer.z===20)));
 });
 
-test('开波保留近身散群、追击名额和快照，只有主潮计入守闸结算',()=>{
+test('开波保留近身散群、追击名额和快照，只有主潮计入核心防守结算',()=>{
     const s=match(),p=s.player,{v,horde,enemies}=s;
     horde.repopulate([{x:100,z:100,count:7},{x:-100,z:-100,count:4}]);
     Object.assign(p,{x:100,z:105});
@@ -123,9 +123,13 @@ test('开波保留近身散群、追击名额和快照，只有主潮计入守�
     const snap=decodeState(encodeState(v,enemies));
     assert.equal((snap.v.alive+snap.v.roaming)*10,snap.actors.length);
     for(let i=0;i<enemies.length;i++) assert.equal(snap.actors[10*i],enemies[i].id);
-    s.run(3600);
+    for(let i=0;i<3600 && v.gate===100;i++)s.run(1);
+    assert(v.gate<100 && v.alive===1);
+    const attacker=enemies.find(e=>!e.roamer);
+    assert(attacker.siege);
+    horde.damage(attacker,attacker.hp,p);
+    s.run(1);
     assert.equal(v.alive,0);
-    assert.equal(v.gate,99.1);
     assert.equal(v.roaming,11);
     v.phase='prep';
     v.wave++;
@@ -139,6 +143,30 @@ test('开波保留近身散群、追击名额和快照，只有主潮计入守�
     horde.repopulate([]);
     assert.equal(enemies.length,0);
     assert.equal(v.roaming,0);
+});
+
+test('新散群与同一时刻的主潮同步成长，保留的追击者不回血也不加速',()=>{
+    const s=match(),p=s.player,{v,horde,enemies}=s;
+    horde.repopulate([{x:0,z:0,count:3}]);
+    const old=enemies[0],pace=old.pace;
+    Object.assign(p,{x:0,z:5,yaw:Math.PI,run:true});
+    s.run(24);
+    assert.equal(old.target,p);
+    horde.damage(old,17,p);
+    Object.assign(v,{wave:13,time:1200});
+    horde.repopulate([{x:0,z:-60,count:6}]);
+    const fresh=enemies.find(e=>e.z< -50);
+    assert(fresh?.roamer);
+    assert.deepEqual([fresh.hp,fresh.maxHp,fresh.strike],[97,97,8]);
+    v.phase='wave';
+    horde.begin();
+    s.run(1);
+    const runner=enemies.find(e=>!e.roamer);
+    assert.deepEqual([runner.hp,runner.strike],[fresh.hp,fresh.strike]);
+    assert(enemies.includes(old) && old.target===p);
+    assert.deepEqual([old.hp,old.maxHp,old.strike,old.pace],[73,90,6,pace]);
+    const {actors}=decodeState(encodeState(v,enemies));
+    for(const [i,e] of enemies.entries())assert.equal(actors[i*10+6],e.hp);
 });
 
 test('波间保留前方远处露头的旧群，目视范围不刷入新群，多波不累积',()=>{

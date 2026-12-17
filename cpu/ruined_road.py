@@ -4,11 +4,11 @@ The original solids still carry the walking surfaces. A bevelled, broken shell
 replaces their visible faces. All coordinates inside a shell are in its local
 frame, including for spans that have fallen or rolled off their bearings.
 """
-from math import atan2, cos, sin, tau, hypot
+from math import atan2, cos, sin, tau, hypot, sqrt
 from random import Random
 
 from boulevard import Mesh
-from export_world import IDENTITY, compose
+from export_world import IDENTITY, compose, point, segment_box
 
 
 STONE = ('#92877a', '#b4ab98', '#756f65', '#8e8b81', '#aaa699', '#676764')
@@ -205,7 +205,14 @@ def divider(rng, w,h,d):
     return mesh
 
 
-def catwalk(mesh,rng,w,h,d,side,first,last):
+def guard(mesh, shapes, color, points, radius):
+    # Four-sided links use a corner radius. Follow every bend, including the
+    # low, buckled joints, leaving air between the two bars and the posts.
+    link(mesh, color, points, radius)
+    shapes.extend(segment_box(a, b, radius*sqrt(2)) for a,b in zip(points,points[1:]))
+
+
+def catwalk(mesh,shapes,rng,w,h,side,first,last):
     """Buckled handrail and torn safety cable on one surviving shoulder."""
     low, high = [], []
     points = max(4,round((last-first)/2.17))
@@ -219,15 +226,17 @@ def catwalk(mesh,rng,w,h,d,side,first,last):
         foot = (x,y-.15,z)
         tip = (x+dx,y+dy,z)
         if damage<.9:
-            link(mesh,'#695e51',[foot,tip],.076)
+            guard(mesh,shapes,'#695e51',[foot,tip],.076)
         low.append((x+dx*.52,y+dy*.52,z))
         high.append(tip)
-    link(mesh, '#8c7f6a', high, .068)
-    link(mesh, '#544b41', low, .045)
+    guard(mesh,shapes,'#8c7f6a',high,.068)
+    guard(mesh,shapes,'#544b41',low,.045)
 
 
-def deck(rng,w,h,d,road=False):
+def deck(rng,w,h,d,guards=None):
     """Cast slab with a rough aggregate core, spalling and pulled bars."""
+    # Intact roads have separate solid dividers. Fallen spans own their rails.
+    road = guards is None
     a,b,c = w*.5,h*.5,d*.5
     mesh = Mesh()
     layers = [[] for _ in range(5)]
@@ -288,7 +297,7 @@ def deck(rng,w,h,d,road=False):
                     mesh.rect('#c0b897',b+.015,x,i*8-c+3.4,.16,2.8)
         return mesh
     side = rng.choice((-1,1))
-    catwalk(mesh,rng,w,h,d,side,-c+1.63,c-2.1)
+    catwalk(mesh,guards,rng,w,h,side,-c+1.63,c-2.1)
     # Crushed decking, expansion joints, sagging cable bundles.
     for i in range(2):
         z = rng.uniform(-.56,.56)*c
@@ -451,8 +460,12 @@ def distress_pile(data,rng):
     return mesh.data, sorted(groups.values(),reverse=True)[:count]
 
 
-def broken_wall(mesh,rng,base,x,z,heights):
+def broken_wall(mesh,faces,rng,base,x,z,heights):
     """A tooth of wall remains attached to the fallen inspection hall."""
+    def panel(color,a,b,c,d):
+        mesh.face(color,a,b,c,d)
+        faces.extend((a,b,c,a,c,d))
+
     low, high = [],[]
     for i,h in enumerate(heights):
         s = z+i*.58
@@ -464,17 +477,17 @@ def broken_wall(mesh,rng,base,x,z,heights):
             continue
         for j in (0,1):
             side = [low[i-1][j],low[i][j],high[i][j],high[i-1][j]]
-            mesh.face('#9e9786' if j else '#898271',*(side if j else reversed(side)))
-        mesh.face(rng.choice(STONE),high[i-1][0],high[i-1][1],high[i][1],high[i][0])
+            panel('#9e9786' if j else '#898271',*(side if j else reversed(side)))
+        panel(rng.choice(STONE),high[i-1][0],high[i-1][1],high[i][1],high[i][0])
         if i%2:
             link(mesh,rng.choice(IRON),[(x+.15*h,base+h-.31,s),
                 (x+.18*h,base+h+.41,s-.12),(x+.25*h,base+h+.86,s+.17)],.039)
     for k in (0,-1):
         end = [low[k][0],low[k][1],high[k][1],high[k][0]]
-        mesh.face('#907e70',*(end if k==0 else reversed(end)))
+        panel('#907e70',*(end if k==0 else reversed(end)))
 
 
-def inspection_hall(mesh,rng,w,h,d,west):
+def inspection_hall(mesh,guards,rng,w,h,d,west):
     # Leave a continuous passage between each pair of shattered parapets.
     b,c = h*.5,d*.5
     x = (.5*w-.84)*(-1 if west else 1)
@@ -486,18 +499,20 @@ def inspection_hall(mesh,rng,w,h,d,west):
         tip = (x+s*.64,height,z+.11*i)
         base = (x,b-.26,z)
         for dz in (-.135,.135):
-            link(mesh,'#77513c',[(x,b-.26,z+dz),(tip[0],height,tip[2]+dz)],.145)
-        link(mesh,'#4b3932',[base,tip],.18)
+            guard(mesh,guards,'#77513c',[(x,b-.26,z+dz),(tip[0],height,tip[2]+dz)],.145)
+        guard(mesh,guards,'#4b3932',[base,tip],.18)
         if i<3:
-            link(mesh,'#766652',[tip,(x+s*.71,height+.18,z+2),
+            guard(mesh,guards,'#766652',[tip,(x+s*.71,height+.18,z+2),
                                   (x+s*.64,height-.6*(i==2),z+4.42)],.19)
             if i==1:
-                link(mesh,IRON[2],[tip,(x+.021,b-.12,z+4.16)],.113)
+                guard(mesh,guards,IRON[2],[tip,(x+.021,b-.12,z+4.16)],.113)
         else:
-            link(mesh,IRON[1],[tip,(x+s*1.77,y-.51,z+.91),(x+s*2.26,y-2.5,z+3.12)],.12)
-            link(mesh,IRON[0],[tip,(x+s*1.42,y-.17,z+.98),(x+s*2.11,b+.6,z+3.31)],.073)
-    broken_wall(mesh,rng,b,x,-c+1.42,[2.8,2.9,2.4,1.74,2.11,.7,.31,.62,.44,.27,.46,.6])
-    broken_wall(mesh,rng,b,x,.65,[.24,.47,.68,1.22,.94,.25,.66,.12,.18])
+            guard(mesh,guards,IRON[1],[tip,(x+s*1.77,y-.51,z+.91),(x+s*2.26,y-2.5,z+3.12)],.12)
+            guard(mesh,guards,IRON[0],[tip,(x+s*1.42,y-.17,z+.98),(x+s*2.11,b+.6,z+3.31)],.073)
+    faces = []
+    broken_wall(mesh,faces,rng,b,x,-c+1.42,[2.8,2.9,2.4,1.74,2.11,.7,.31,.62,.44,.27,.46,.6])
+    broken_wall(mesh,faces,rng,b,x,.65,[.24,.47,.68,1.22,.94,.25,.66,.12,.18])
+    guards.append({'tri':faces})
     if not west:
         # Behind the broken inspection windows the edge of the lower floor
         # hangs from the ramp. Its remains still frame a path underneath.
@@ -722,6 +737,7 @@ def abutment(_rng,w,h,d):
 
 def dress_breach(world):
     meshes,objects = world['meshes'],world['objects']
+    guards = {}
     rng = Random(271828)
     for i in range(8):
         meshes['Breach/Clast'+str(i)] = talus(rng,i>=4).data
@@ -822,7 +838,7 @@ def dress_breach(world):
             rotate = code in (1544,2700)
             road = code in (1544,1559,1562,1565,1569,1572,1603,1610,1617)
             profile = 'road' if road else 'fall'
-            build,options = deck,(road,)
+            build = deck
         elif (group=='BrokenViaduct' and h>4 or 1545<=code<=1549 or 2565<=code<=2567
               or 2583<=code<=2586 or 2694<=code<=2697 or code in (2645,2646,2936,2937)):
             damaged = code%3==1 or code in (2645,2646,2936,2937)
@@ -835,11 +851,20 @@ def dress_breach(world):
             w,d = d,w
         key = f'Breach/{profile}/{w}_{h}_{d}'
         if key not in meshes:
+            if profile=='fall':
+                guards[key] = []
+                options = (guards[key],)
             mesh = build(rng,w,h,d,*options)
             if code in (2938,2939):
-                inspection_hall(mesh,Random(code),w,h,d,code==2939)
+                inspection_hall(mesh,guards[key],Random(code),w,h,d,code==2939)
             meshes[key] = mesh.data
         if profile=='fall':
+            # Cache local geometry with the mesh and transform each instance.
+            for shape in guards[key]:
+                if 'tri' in shape:
+                    obj['shapes'].append({'tri':[v for p in shape['tri'] for v in point(m,*p)]})
+                else:
+                    obj['shapes'].append({'m':compose(m,shape['m']), 'size':shape['size']})
             for i in range(round(d/3)):
                 x = rng.choice((-1,1))*rng.uniform(.19,.31)*w
                 z = rng.uniform(-.41,.41)*d

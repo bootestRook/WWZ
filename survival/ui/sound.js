@@ -9,6 +9,9 @@ function createSound(){
     const until=new Map();
     const roll=(a,b)=>a+Math.random()*(b-a);
     const clamp=(x,a,b)=>max(a,min(b,x));
+    // Audible radius, close level and minimum gap between matching attacks.
+    const threats=[null,[62,.34,.42],[24,.50,.16],[38,.51,.26],
+        [28,.51,.25],[22,.44,.22],[20,.67,.24]];
     // In GUNS order. Low resonance, length, slap, spray, close level,
     // and the uneven secondary contacts in milliseconds.
     const impacts=[
@@ -96,6 +99,9 @@ function createSound(){
         });
         contact('crack',296,.099,2.06,.89,[3,7,14,23,41]);
         contact('tear',127,.184,.52,1.25,[6,12,23,31,48,72,95]);
+        contact('bone',183,.27,1.7,.88,[4,12,30,52,69,107,142,199]);
+        contact('collapse',71,.70,.32,.54,[25,73,108,177,205,241,318,366,435,521]);
+        contact('rupture',65,.42,.96,1.53,[4,13,21,26,35,48,69,98,115,152,193,230]);
         let deep=0,wash=0;
         bake('blast',1.55,t=>{
             const n=roll(-1,1);
@@ -103,6 +109,40 @@ function createSound(){
             deep+=.024*(wash-deep);
             return Math.tanh(6*deep+1.3*wash+n*exp(-40*t)+.7*sin(210*t+7*(1-exp(-120*t)))*exp(-9*t))*exp(-2.35*t);
         });
+        // The scatter round has a second, spatial report at the detonation.
+        // A short drop in pitch, then a delayed wash of displaced air.
+        let shell=0,air=0;
+        bake('detonate',.89,t=>{
+            const n=roll(-1,1);
+            shell+=.115*(n-shell);
+            air+=.018*(shell-air);
+            const pressure=sin(tau*(48*t+1.21*(1-exp(-72*t))));
+            const split=(n-shell)*exp(-102*t)+(shell*2.1+.87*pressure)*exp(-14*t);
+            const tail=4.2*air*exp(-5*t)*min(1,t*27);
+            return Math.tanh(1.58*split+tail);
+        });
+        // Several irregular secondary contacts within a single voice.
+        // A bursting window should not allocate one audio node per shard.
+        function fragments(key,span,n,cut,frequency,decay){
+            const chips=Array.from({length:n},(_,i)=>[i?roll(.018,.81*span):0,
+                frequency*roll(.69,1.58),i?roll(.16,.58):1]);
+            let smooth=0;
+            bake(key,span,t=>{
+                const s=roll(-1,1);
+                smooth+=cut*(s-smooth);
+                let sum=0;
+                for(const [start,hz,g] of chips){
+                    const age=t-start;
+                    if(age>=0 && age<6/decay)
+                        sum+=g*(smooth*2+sin(tau*hz*age))*exp(-age*decay);
+                }
+                return sum;
+            });
+        }
+        fragments('shatter',.54,20,.39,3540,53);
+        fragments('splinter',.26,6,.22,415,75);
+        fragments('gravel',.29,10,.51,1094,122);
+        bake('dent',.38,t=>(sin(3105*t)+sin(5026*t)+.53*sin(8170*t))*exp(-16*t)+roll(-2,2)*exp(-136*t));
         function noise(key,length,cut,edge,freq){
             let low=0,high=0;
             bake(key,length,t=>{
@@ -118,6 +158,7 @@ function createSound(){
         noise('click',.064,.54,.88,1700);
         noise('bolt',.117,.44,.96,703);
         noise('impact',.15,.11,.57,147);
+        noise('crumple',.34,.35,.97,0);
         noise('drum',.53,.019,.077,58);
         noise('snare',.29,.22,.65,195);
         bake('beat',.22,t=>sin(275*t+3*sin(18*t))*exp(-21*t));
@@ -143,8 +184,9 @@ function createSound(){
         });
         // Irregular pulses through three vocal formants. Each call has a
         // separate contour. The same voices slowed down form the distant pack.
-        for(let k=0;k<3;k++){
-            const length=[1.26,.79,1.59][k],f=[83,153,204][k];
+        // The three attack voices sweep up, snap down or grunt twice.
+        for(let k=0;k<6;k++){
+            const length=[1.26,.79,1.59,1,.30,.50][k],f=[83,153,204,243,195,68][k];
             let a=0,last=0;
             function formant(freq,damp){
                 let p=0,q=0;
@@ -155,16 +197,42 @@ function createSound(){
                     return y;
                 };
             }
-            const f1=formant(460+k*104,.975),f2=formant(930+k*235,.962),f3=formant(1950+k*430,.928);
-            bake('cry'+k,length,t=>{
+            const throat=k<3?k:5-k;
+            const f1=formant(460+throat*104,.975),f2=formant(930+throat*235,.962),f3=formant(1950+throat*430,.928);
+            bake(k<3?'cry'+k:'threat'+(k-2),length,t=>{
                 const u=t/length;
-                a+=tau*f/hz*(.75+sin(3.7*u)*.4+.06*sin(46*t)+.07*sin(78*t)+roll(-.065,.065));
+                const contour=k===3?.68+.73*u:k===4?1.61-u:k===5?.92+.18*sin(12*u):.75+sin(3.7*u)*.4;
+                a+=tau*f/hz*(contour+.06*sin(46*t)+.07*sin(78*t)+roll(-.065,.065));
                 const pulse=Math.tanh(sin(a)*4);
                 const air=pulse-last+roll(-.27,.27);
                 last=pulse;
-                return Math.tanh(f1(air)*9+f2(air)*6+f3(air)*3)*min(1,u*10,(1-u)*3)*(.83+.17*sin(91*t));
+                const envelope=k===5?.13+.87*Math.abs(sin(tau*u)):min(1,u*10,(1-u)*3);
+                return Math.tanh(f1(air)*9+f2(air)*6+f3(air)*3)*envelope*(.83+.17*sin(91*t));
             });
         }
+        // Throat clearing, claws on the ledge and a sac filling under
+        // pressure. The hiss on landing is distinct from the launch cue.
+        let throat=0,scrape=0,sac=0;
+        bake('threat4',.65,t=>{
+            const n=roll(-1,1);
+            throat+=.21*(n-throat);
+            const gulp=sin(704*t+4*sin(75*t))*(.6+.4*sin(53*t));
+            return (throat+.46*gulp)*exp(-4*t)+(n-throat)*.67*exp(-22*(t-.41)**2);
+        });
+        bake('threat5',.38,t=>{
+            const n=roll(-1,1);
+            scrape+=.31*(n-scrape);
+            const grab=exp(-29*t)+.73*exp(-43*Math.abs(t-.19));
+            return (n-scrape+.46*sin(5260*t+sin(82*t))+sin(1120*t))*grab;
+        });
+        bake('threat6',.85,t=>{
+            const n=roll(-1,1);
+            sac+=.08*(n-sac);
+            const pulse=sin(tau*(4*t+7*t*t));
+            const stretch=sin(tau*(93*t+137*t*t)+2*pulse);
+            return (.32+t)*(.54+.44*pulse)*(sac*2+.6*stretch+.24*n);
+        });
+        noise('sizzle',.81,.19,.86,0);
     }
 
     function volume(x){
@@ -294,7 +362,7 @@ function createSound(){
         if(!own&&(nearest>28||voices.size>36||!allow('teamImpact',.074)))return;
         const head=flags&1,fatal=flags&2,weight=min(4,hits-1);
         const close=1/(1+nearest*.061);
-        const gain=own?impacts[e.gun][4]*(.64+.36*close):.29*close;
+        const gain=(own?impacts[e.gun][4]*(.64+.36*close):.29*close)*(e.blast?.59:1);
         // Leave room for the report offline. Online the report has normally
         // played already while waiting for the host's confirmation.
         const delay=e.confirmed?0:.015+min(.029,nearest*.001);
@@ -307,6 +375,42 @@ function createSound(){
         if(hits>1&&(e.gun===2||e.gun===3)&&voices.size<36){
             play('tear',gain*.42,rate*(e.gun===2?.79:1.27),pan+roll(-.4,.4),delay+(e.gun===2?.013:.044));
         }
+    }
+    function detonation(p,e,own){
+        const [x,y,z,r]=e.blast;
+        const d=Math.hypot(x-p.x,y-p.y-1.66,z-p.z);
+        if(!own&&(d>103||!allow('teamBlast',.087)))return;
+        const pan=side(p,x,z),gain=(own?.78:.54)/(1+d*.045);
+        const delay=(e.confirmed?0:.022)+min(.12,d/343);
+        play('detonate',gain,roll(.96,1.04)*(1.18-.083*r),pan,delay,d>31);
+        if(voices.size<36)play('gravel',gain*.32,roll(.73,1.16),pan,delay+.103,d>19);
+    }
+    function contactSound(p,e,own){
+        // Nearby broken material gets one additional voice even in a chain.
+        function sound(x,y,z,type,broken,delay){
+            const d=Math.hypot(x-p.x,y-p.y-1.66,z-p.z);
+            if(d>(own?93:36)||(!own&&!allow('teamSurface',.089)))return;
+            const pan=side(p,x,z);
+            const gain=(own?.42:.27)*(broken?1.27:1)/(1+d*.069);
+            const when=delay+min(.13,d/343);
+            const rate=roll(.89,1.13);
+            if(type==='glass'){
+                play(broken?'shatter':'ring',gain,rate*(broken?1:1.39),pan,when,d>24);
+            }else if(type==='metal'){
+                play('dent',gain,rate*(broken?.67:1),pan,when,d>24);
+            }else if(type==='trash'){
+                play('crumple',gain,rate*.81,pan,when,d>20);
+                if(broken)play('impact',gain*.88,rate*.65,pan,when+.028);
+            }else if(type==='wood'){
+                play('splinter',gain,rate,pan,when,d>20);
+            }else{
+                play('gravel',gain,type==='ground'?rate*.71:rate*1.12,pan,when,d>20);
+            }
+        }
+        const s=e.surface;
+        if(s)sound(s[0],s[1],s[2],s[6],s[8],.019);
+        const q=e.shards?.find(a=>a[4]!==s?.[7]);
+        if(q)sound(q[0],q[1],q[2],q[3],true,.063);
     }
     function crowd(v,p,actors){
         if(!allow('pack',.13))return;
@@ -326,7 +430,7 @@ function createSound(){
         const near=1-Math.sqrt(range)/48;
         danger=clamp(v.alive/260+.55*near+(p.hp<35?.12:0),0,1);
         if(special&&allow('warning',roll(2.3,4.2))){
-            play(special===1?'cry2':'cry1',.17,[1,1.12,1.13,.53,.82,1.43][special],specialPan);
+            play(special===1?'cry2':'cry1',.17,[1,1.12,1.13,.53,.82,1.43,.72,.61][special],specialPan);
         }
         if(near>0&&allow('bite',roll(.55,1.35))){
             play(near>.78?'cry1':'cry0',.05+.16*near,roll(.71,1.16),pan,0,near<.55);
@@ -349,12 +453,38 @@ function createSound(){
         const gain=1/(1+d*.061);
         switch(e.type){
             case 'shot':{
+                if(e.blast)detonation(p,e,own);
+                if(e.surface||e.shards)contactSound(p,e,own);
                 if(e.impacts?.length)impact(p,e,own);
                 if(!own&&(d>132||voices.size>39||!allow('teamFire',.034)))break;
                 if(!e.confirmed)play('shot'+e.gun,own?.56:.32*gain,roll(.95,1.045)*(e.drone?1.45:1),own?0:pan,0,d>21);
+                if(own&&!e.confirmed&&e.gun===2){
+                    play('bolt',.22,.68,-.11,.144);
+                    play('bolt',.26,1.16,-.06,.302);
+                }
                 if(own&&!e.confirmed&&p.ammo<=3&&allow('lastRounds',.12))play('bolt',.17,1.48,.28,.05);
                 break;
             }
+            case 'threat':{
+                const cue=threats[e.kind];
+                if(!cue||d>=cue[0]||!allow('threat'+e.kind,cue[2]))break;
+                // Don't lay a generic warning over the attack itself.
+                until.set('warning',max(until.get('warning')||0,ctx.currentTime+1.1));
+                play('threat'+e.kind,cue[1]*gain,roll(.96,1.04),pan,0,d>18);
+                break;
+            }
+            case 'crash':
+                if(e.kind===7){
+                    if(d<48&&allow('bone',.13))play('bone',.63*gain,roll(.89,1.03),pan,0,d>25);
+                }else if(e.kind===3){
+                    if(d<36&&allow('ram',.22)){
+                        play('impact',.58*gain,.54,pan,0,d>20);
+                        play('drum',.54*gain,.74,pan,.024);
+                    }
+                }else if(e.kind===0&&d<54&&allow('collapse',.41)){
+                    play('collapse',.51*gain,roll(.78,.96),pan,0,d>22);
+                }
+                break;
             case 'kill':
                 if(d<32&&allow('body',.11)){
                     const fall=roll(.29,.43);
@@ -374,13 +504,22 @@ function createSound(){
                 }
                 break;
             case 'blast':
-                if(allow('blast',.12))play('blast',.29+.51*gain,roll(.9,1.13),pan,0,d>39);
-                break;
-            case 'glass':
-                if(allow('shatter',.1)){
-                    play('snare',.43*gain,1.58,pan);
-                    for(let i=0;i<5;i++)play('ring',.19*gain,roll(1.52,2.7),pan+roll(-.19,.19),roll(.02,.23));
+                if(e.acid){
+                    if(d<24&&allow('acid',.18)){
+                        play('tear',.29*gain,1.29,pan);
+                        play('sizzle',.29*gain,.83,pan,.055);
+                    }
+                    break;
                 }
+                if(e.pid===-1){
+                    if(d<47&&allow('rupture',.21)){
+                        play('rupture',.68*gain,roll(.89,1.08),pan,0,d>22);
+                        play('blast',.40*gain,1.35,pan,.028,d>22);
+                    }
+                    break;
+                }
+                if(allow('blast',.12))play('blast',.29+.51*gain,roll(.9,1.13),pan,0,d>39);
+                if(e.shards)contactSound(p,e,own);
                 break;
             case 'hurt':
                 if(own&&allow('hurt',.11)){

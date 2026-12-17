@@ -1,6 +1,6 @@
 // The emergency team, field equipment and brief battle effects share the
 // city's reversed depth buffer. All coordinates below are metres, feet on Y=0.
-function createPropsDraw(device,view,objects){
+function createPropsDraw(device,view,objects,meshes){
     const {sin,cos,hypot,min,max,abs,PI}=Math;
     const ink=0x142531, seal=0x273942, steel=0x526775, edge=0x91a8ae;
     const chalk=0xe1e0cc, amber=0xffad35, orange=0xd55b25, mint=0x52ffd6, red=0xff4531;
@@ -86,7 +86,7 @@ struct Sprite {
     let kind=p.y.w;
     let center=p.origin.xyz-view.eye.xyz;
     var d=center;
-    if(kind==1. || kind==3. || kind==6.){ // Oriented surface quad.
+    if(kind==1. || kind==3. || kind==6. || kind==8. || (kind>=10. && kind<=14.)){
         d+=uv.x*p.x.xyz+uv.y*p.y.xyz;
     }else if(kind==2.){ // World-space trail with constant minimum screen width.
         let axis=p.x.xyz;
@@ -95,6 +95,8 @@ struct Sprite {
         d+=axis*uv.x;
         let pixel=abs(dot(d,view.front.xyz))*2.*view.up.w/view.screen.y;
         d+=right*uv.y*clamp(p.y.x,1.1*pixel,4.5*pixel);
+    }else if(kind==-1.){ // Acid film, oriented on the ground.
+        d+=uv.x*p.x.xyz+uv.y*p.y.xyz;
     }else if(kind==4.){ // Drops stretch along their projected velocity.
         let axis=p.x.xyz;
         let along=vec2f(dot(axis,view.right.xyz),dot(axis,view.up.xyz));
@@ -109,11 +111,32 @@ struct Sprite {
     }
     return Sprite(project(d),vec3f(uv,kind),vec4f(rgb(p.origin.w),p.x.w),uv,p.z.xyz);
 }
+// Keep the toxic edge close to the actual contact radius. Only the inside
+// swirls, so a stationary player can read the boundary even as it evaporates.
+fn acidFilm(a:Sprite,uv:vec2f)->vec4f{
+    let radius=length(uv);
+    if(radius>1.){discard;}
+    let p=uv*6.+a.material.x;
+    let age=a.material.y;
+    let crust=grain(p*2.7);
+    let gap=1.-radius-.075*crust;
+    let rim=1.-smoothstep(.0,.065,abs(gap-.023));
+    let wave=grain(p+vec2f(crust*.78,age*.64));
+    let foam=smoothstep(.53,.92,.59*wave+.41*crust);
+    let dye=mix(vec3f(.084,.22,.039),a.tint.rgb,saturate(.36*wave+.71*foam+.82*rim));
+    let opacity=(.72+.23*rim)*smoothstep(-.019,.015,gap);
+    return vec4f(dye,opacity*a.tint.w*exp2(-.008/a.clip.w));
+}
 ${bloodShader}
+${ordnanceShader}
+${scarShader}
 @fragment fn fade(a:Sprite)->@location(0) vec4f {
     let kind=round(a.position.z);
+    if(kind==-1.){return acidFilm(a,a.position.xy);}
     let uv=select(a.position.xy,a.linearUV,kind==2.);
     let q=dot(uv,uv);
+    if(kind>=10.){return scar(a,uv,kind);}
+    if(kind>=7.){return explosion(a,uv,kind);}
     if(kind>=4.){return blood(a,uv,kind);}
     var opacity=exp2(-6.8*q);
     if(kind==1.){opacity=saturate(1.-q);}
@@ -174,8 +197,11 @@ ${bloodShader}
     const heroColor=HEROES.map(x=>parseInt(x.color.slice(1),16));
     const roleColor=ROLES.map(x=>parseInt(x.color.slice(1),16));
     const gait=new Map(),muzzles=new Map(),particles=[];
-    const impacts=createImpactEffects(objects,(...args)=>emit(fx,...args));
-    let eventCursor=0,lastTime=0;
+    const sprite=emit.bind(null,fx);
+    const impacts=createImpactEffects(defenceObjects(objects),sprite);
+    const rounds=createOrdnance(sprite,stamp,trail,impacts.patch);
+    const scars=createScars(objects,sprite,meshes,impacts.patch);
+    let eventCursor=0,lastTime=0,match;
     let X,Y,Z,C,S,cargo=0;
     function base(x,y,z,yaw=0){X=x;Y=y;Z=z;C=cos(yaw);S=sin(yaw);}
     function at(x,y,z){return [X+C*x+S*z,Y+y,Z+C*z-S*x];}
@@ -212,9 +238,9 @@ ${bloodShader}
         emit(fx,(a[0]+b[0])*.5,(a[1]+b[1])*.5,(a[2]+b[2])*.5,color,
             (b[0]-a[0])*.5,(b[1]-a[1])*.5,(b[2]-a[2])*.5,k,w,0,0,2);
     }
-    function cross(x,y,z,size,color){
-        box(x,y,z,size*.32,size,.013,color,.37);
-        box(x,y,z,size,size*.32,.014,color,.37);
+    function cross(x,y,z,size,color,glow=.37){
+        box(x,y,z,size*.32,size,.013,color,glow);
+        box(x,y,z,size,size*.32,.014,color,glow);
     }
     // Distinct proportions, hair, uniform and badge. The class colour stays
     // legible on the shoulders and pack even when everyone's facing the horde.
@@ -351,11 +377,13 @@ ${bloodShader}
             box(...grip(length*.68),.093,.022,.034,mark,.1,pitch);
         }
     }
-    function supply(kind,near,t){
+    function supply(kind,distance,t){
         const shop=kind==='shop',med=kind==='med',ammo=kind==='ammo';
         const color=shop?mint:med?0xff6448:ammo?0x7ccaff:amber;
         const panel=shop?0x246060:med?0xa83931:ammo?0x365c77:0xaf6228;
         const w=shop?1.9:med?.55:.85,h=shop?.89:med?.34:.54,d=shop?.88:med?.36:.55;
+        const near=distance<22,fade=min(1,max(0,(30-distance)/10));
+        const glow=fade*fade*(3-2*fade)*(.84+.16*sin(3*t+X+Z));
         floor(w*.91,d*1.13);
         if(!shop)cargo=1+abs(X*.31+Z*.13)%17;
         box(0,h*.46,0,w,h*.87,d,seal);
@@ -366,10 +394,10 @@ ${bloodShader}
             box(s*w*.386,h*.5,0,w*.091,h,d+.029,ink);
             box(s*w*.386,h*.95,0,w*.097,.09,d+.048,edge);
             box(0,h*.68,s*(d*.5+.008),w*.21,.04,.019,ink);
-            box(0,h*.685,s*(d*.5+.021),w*.13,.021,.02,color,.65);
-            if(med)cross(0,h*.389,s*(d*.5+.013),h*.38,chalk);
-            if(ammo)for(let j=-1;j<=1;j++)box(.058*j,h*.39,s*(d*.5+.009),.036,.123,.02,color,.24);
-            if(kind==='cache')for(const j of pair)link([j*.1,.253,s*.285],[0,.177,s*.285],.03,color,.018,.35,block);
+            box(0,h*.685,s*(d*.5+.021),w*.13,.021,.02,color,.75*glow);
+            if(med)cross(0,h*.389,s*(d*.5+.013),h*.38,chalk,.48*glow);
+            if(ammo)for(let j=-1;j<=1;j++)box(.058*j,h*.39,s*(d*.5+.009),.036,.123,.02,color,.38*glow);
+            if(kind==='cache')for(const j of pair)link([j*.1,.253,s*.285],[0,.177,s*.285],.03,color,.018,.46*glow,block);
             if(near)for(const b of pair)box(s*(w*.5-.05),.093,b*d*.46,.102,.128,.088,ink);
             if(near&&!shop){
                 box(s*w*.5,h*.57,0,.026,h*.23,d*.46,ink);
@@ -399,62 +427,120 @@ ${bloodShader}
                 box(s*.231,.684,-.495,.068,.079,.017,ink);
             }
             box(0,.39,-.452,.36,.19,.05,seal);
-            cross(0,.39,-.485,.131,chalk);
+            cross(0,.39,-.485,.131,chalk,.48*glow);
             box(0,1.185,.383,1.87,.65,.15,ink);
             box(0,1.194,.39,1.687,.5,.169,0x0e4242);
             for(const j of pair){
                 const z=.39+j*.092;
-                box(0,1.36,z,1.403,.038,.028,mint,.47);
-                cross(-.563,1.16,z+j*.019,.199,mint);
-                for(let i=0;i<8;i++)box(.043*i+.297,1.126,z,.023,.123+(i%3)*.024,.017,amber,.31);
-                box(-.124,1.19,z,.478,.044,.019,mint,.23);
-                box(-.21,1.112,z,.31,.022,.019,edge,.23);
+                box(0,1.36,z,1.403,.038,.028,mint,.65*glow);
+                cross(-.563,1.16,z+j*.019,.199,mint,.48*glow);
+                for(let i=0;i<8;i++)box(.043*i+.297,1.126,z,.023,.123+(i%3)*.024,.017,amber,.4*glow);
+                box(-.124,1.19,z,.478,.044,.019,mint,.3*glow);
+                box(-.21,1.112,z,.31,.022,.019,edge,.3*glow);
                 box(j*.932,1.188,.39,.084,.623,.174,steel);
                 box(j*.861,.93,0,.12,.064,.84,amber);
             }
             box(0,1.52,.38,1.895,.076,.2,steel);
-            box(0,1.573,.38,1.655,.033,.101,mint,.7);
+            box(0,1.573,.38,1.655,.033,.101,mint,.93*glow);
             box(.156,.953,-.043,.637,.071,.393,seal);
             for(let i=0;i<4;i++)box(.156,.992,-.16+i*.08,.473,.018,.043,edge);
             for(let i=0;i<3;i++)box(-.42-i*.088,1,-.057,.07,.22,.304,orange);
         }
-        stamp(...at(0,shop?1.61:h+.06,shop?.38:0),shop?.66:.35,color,(shop?.4:.21)+.09*sin(3*t),.16);
+        // Luminous seals sit on the box itself, with the same depth test as the city.
+        if(glow>0){
+            const r=(shop?.032:.021)*glow;
+            box(0,h*.925,0,w+.026+2*r,2*r,d+.034+2*r,color,glow);
+            box(0,.049,0,w+2*r,1.4*r,d+.038+2*r,color,.78*glow);
+            for(const x of pair)for(const z of pair){
+                const u=x*(w*.5+.013),v=z*(d*.5+.017);
+                box(u,h*.46,v,1.3*r,h*.89,1.3*r,color,.92*glow);
+                stamp(...at(u,h*.925,v),.32,color,.43*glow,.2);
+            }
+            stamp(...at(0,shop?1.61:h+.06,shop?.38:0),w*.93,color,.42*glow,.32);
+        }
+    }
+    function powerCore(item,t,v,near){
+        const charge=v.gate*.01,age=t-v.coreHit;
+        const flash=max(0,1-age/.36);
+        const light=charge<=0?ink:flash>.45||charge<.3?red:charge<.6?amber:mint;
+        const led=charge>0?.64+.18*sin(t*(charge<.3?9:3))+flash:0;
+        // Square crash frame surrounding an octagonal energy stack. The steel
+        // plinth and the tops of the four guards match the collision volume.
+        floor(2.27,2.27,.91);
+        cargo=2.4;
+        box(0,.104,0,2.5,.208,2.5,ink);
+        box(0,.241,0,2.42,.102,2.42,steel);
+        box(0,.379,0,2.27,.196,2.27,seal);
+        box(0,1.35,0,1.51,1.92,1.51,0x102330,0,0,tube);
+        for(const s of pair){
+            box(0,1.35+s*.87,0,2.07,.226,2.07,ink,0,0,tube);
+            box(0,1.35+s*.79,0,2.10,.053,2.10,orange,0,0,tube);
+            box(0,1.35+s*.704,0,1.85,.116,1.85,steel,0,0,tube);
+            box(0,1.35+s*.601,0,1.77,.065,1.77,light,led,0,tube);
+        }
+        for(let i=-3;i<=3;i++){
+            const pulse=led*(.58+.34*cos(i*1.1-t*4));
+            box(0,1.35+i*.15,0,1.59,.116,1.59,light,pulse,0,tube);
+            box(0,1.425+i*.15,0,1.65,.035,1.65,seal,0,0,tube);
+        }
+        box(0,2.313,0,2.33,.146,2.33,seal);
+        box(0,2.396,0,2.25,.102,2.25,steel);
+        box(0,2.473,0,1.75,.095,1.75,ink,0,0,tube);
+        box(0,2.55,0,1.54,.066,1.54,light,led,0,tube);
+        box(0,2.57,0,1.29,.12,1.29,seal,0,0,tube);
+        if(near)for(let i=-4;i<=4;i++){
+            const width=1.06-.14*max(0,abs(i)-2);
+            box(0,2.631,i*.109,width,.019,.079,ink);
+            box(0,2.64,i*.109+.037,width,.02,.023,steel);
+        }
+        for(let i=0;i<4;i++){
+            base(item.x,item.y,item.z,item.yaw+i*PI*.5);
+            // One reinforced corner, fascia and inspection port per face.
+            box(.984,1.33,.984,.39,2.44,.39,ink);
+            box(.984,1.32,.984,.403,1.66,.403,seal);
+            for(const s of pair){
+                const y=1.32+s*.927;
+                box(.984,y,.984,.514,.498,.514,steel);
+                box(.984,y+s*.11,.984,.528,.112,.528,ink);
+                box(.984,y-s*.048,.984,.531,.08,.531,amber);
+                box(s*.97,1.326,1.166,.208,1.24,.105,chalk);
+                box(s*.97,1.34,1.222,.092,.679,.029,ink);
+                box(s*.97,1.34,1.24,.046,.582,.011,light,led);
+                box(s*.426,1.36,.851,.058,1.53,.095,edge);
+            }
+            box(0,2.241,1.162,1.55,.317,.145,ink);
+            box(0,2.435,1.147,1.62,.082,.169,orange);
+            for(let j=0;j<10;j++){
+                const on=j<charge*10;
+                box((j-4.5)*.135,2.25,1.233,.103,.137,.023,on?light:seal,on?led:0);
+            }
+            box(0,1.35,.829,.788,.13,.788,ink,0,PI*.5,tube);
+            box(0,1.35,.91,.72,.048,.72,amber,.11*led,PI*.5,tube);
+            box(0,1.35,.935,.638,.027,.638,seal,0,PI*.5,tube);
+            for(const s of pair)
+                link([-s*.105,1.35,.968],[s*.066,1.35+s*.221,.968],.088,amber,.026,.64*led,block);
+            box(0,1.35,.968,.256,.066,.028,amber,.64*led);
+            stamp(...at(0,1.35,1.009),1.12,light,.26*led,.95);
+            if(near){
+                box(0,.376,1.15,1.38,.18,.032,ink);
+                for(let j=-4;j<=4;j++)
+                    link([j*.144-.053,.305,1.169],[j*.144+.053,.444,1.169],.075,amber,.013,0,block);
+                for(const s of pair){
+                    box(.984+s*.115,2.556,.984,.069,.037,.069,edge,0,0,tube);
+                    for(let j=0;j<4;j++)box(s*.97,.816+.057*j,1.223,.144,.026,.018,seal);
+                    for(const y of [.753,1.911])box(s*.97,y,1.219,.058,.051,.058,steel,0,PI*.5,tube);
+                    link([s*.607,.611,.827],[s*.607,2.09,.827],.123,ink);
+                    link([s*.607,.751,.827],[s*.607,1.95,.827],.126,steel);
+                }
+            }
+        }
+        cargo=0;
     }
     function defence(item,t,v,near){
         const w=item.width||6.4,f=item.type;
-        const health=f==='gate'?v.gate*.01:item.hp/item.maxHp;
+        const health=item.hp/item.maxHp;
         const light=health<.23?red:health<.51?amber:mint;
-        if(f==='gate'){
-            // The pass-through terminus is deliberately open down the middle.
-            const led=.77+.38*sin((v.gate<30?11:4)*t);
-            for(const s of pair){
-                const x=s*3.3;
-                box(x,1.67,0,.5,3.34,.55,seal);
-                box(x,.52,0,.748,1.04,.77,orange);
-                box(x,1.94,0,.55,1.074,.581,steel);
-                for(let i=0;i<4;i++){
-                    box(x,.179+i*.215,0,.758,.032,.783,ink);
-                    box(x,2.109+i*.069,0,.568,.037,.598,ink);
-                }
-                box(x,1.699,0,.559,.357,.598,ink);
-                box(x,1.747,0,.241,.049,.624,light,.37);
-                box(x,1.663,0,.241,.035,.626,edge,.1);
-                box(x,2.76,0,.57,.146,.59,light,led);
-                stamp(...at(x,2.77,-.307),.67,light,led*.58);
-                box(s*3.88,1.65,0,.75,3.3,.22,edge);
-                for(let i=0;i<10;i++)box(s*3.88,.19+.305*i,0,.81,.047,.254,steel);
-                for(let i=0;i<6;i++)box(x,.111,-1.02-i*.62,.147,.032,.35,amber,.19);
-            }
-            box(0,3.156,0,8.56,.576,.547,seal);
-            box(0,3.445,0,8.71,.072,.601,orange);
-            box(0,2.865,0,6.1,.063,.281,edge);
-            for(let i=0;i<20;i++){
-                const on=i<health*20;
-                box((i-9.5)*.29,3.164,0,.244,.185,.56,on?light:ink,on?.38:0);
-            }
-            box(0,.076,0,6,.04,.259,ink);
-            for(let i=-7;i<=7;i++)box(.402*i,.102,0,.181,.024,.24,amber,.21);
-        }else if(f==='socket'){
+        if(f==='socket'){
             for(const i of pair)for(const j of pair){
                 box(i*.419,.036,j*.5,.235,.032,.067,amber,.29);
                 box(i*.5,.036,j*.386,.067,.032,.218,amber,.29);
@@ -518,6 +604,47 @@ ${bloodShader}
             }
         }
     }
+    // Reconstruct the whole shot from authoritative timestamps. An impact
+    // remains visible if the spitter dies or a client misses the sound event.
+    function acid(a,t,cam,visible){
+        if(t<a.fired||t>=a.end)return;
+        const {x,y,z,r}=a,age=t-a.land,lime=0xc5ff37;
+        if(age<0){
+            const u=(t-a.fired)/(a.land-a.fired),dx=x-a.sx,dz=z-a.sz;
+            const dy=y-a.sy+3.2*(1-u);
+            const px=a.sx+dx*u,py=a.sy+dy*u,pz=a.sz+dz*u;
+            if(!visible(px,py,pz,1.4,0))return;
+            stamp(px,py,pz,.4,0xabe522,.49);
+            // Short pieces of the same parabola follow the leading glob.
+            for(let i=4;i>=0;i--){
+                const v=u-.019*i;
+                if(v<0)continue;
+                const h=y-a.sy+3.2*(1-v);
+                emit(fx,a.sx+dx*v,a.sy+h*v,a.sz+dz*v,i?0x9ace1b:0xe8ff83,
+                    dx*.012,(h-3.2*v)*.012,dz*.012,1-i*.15,.128-.021*i,0,0,4);
+            }
+            return;
+        }
+        if(!visible(x,y+.3,z,r+.4,0))return;
+        const seed=a.fired*1.37,fade=min(1,(a.end-t)/.52);
+        emit(fx,x,y+.034,z,lime,r,r*a.gx,0,fade,0,r*a.gz,r,-1,seed,age);
+        if((x-cam.x)**2+(z-cam.z)**2>42**2)return;
+        for(let i=0;i<14;i++){
+            const angle=seed+2.4*i,dx=cos(angle),dz=sin(angle);
+            const h=3.3+1.6*sin(angle*7),lift=age*(h-9*age);
+            if(lift>0){
+                const speed=r*(1.5+.31*cos(i*15));
+                emit(fx,x+dx*speed*age,y+.035+lift+speed*age*(dx*a.gx+dz*a.gz),z+dz*speed*age,lime,
+                    dx*speed*.021,(h-18*age)*.021,dz*speed*.021,.96,.045,0,0,4);
+            }
+            if(i<7){
+                const d=r*(.54+.34*sin(angle*5)),life=(age*1.54+i*.382)%1;
+                const w=sin(PI*life);
+                emit(fx,x+dx*d,y+.04+life*.43+d*(dx*a.gx+dz*a.gz),z+dz*d,0xb8e842,.28,.28,0,
+                    .52*w*fade,0,0,0,5,i,life);
+            }
+        }
+    }
     function drone(t){
         const y=2.14+.068*cos(t*5);
         box(0,y,0,.235,.145,.292,seal,0,0,form);
@@ -528,40 +655,11 @@ ${bloodShader}
             box(i*.21,y+.057,j*.19,.046,.045,.046,amber);
         }
     }
-    function effects(e,age,cam,self){
+    function effects(e,age,cam,self,visible){
         const {x,y,z}=e;
         if(age<0||age>.65)return;
-        if(e.type==='shot'){
-            if(age>.26)return;
-            const end=[e.tx,e.ty,e.tz],local=e.pid===self&&!e.drone;
-            const tint=e.drone?mint:e.pid<0?0x7ae8ff:0xffcc67;
-            if(age<.09){
-                let p=muzzles.get(e.pid<0?~e.turretId:e.pid);
-                if(local){
-                    // Start off-centre to keep the near clip plane clear.
-                    const u=sin(cam.yaw),w=cos(cam.yaw),h=sin(cam.pitch),d=cos(cam.pitch);
-                    p=[cam.x+.198*w-u*(.67*d+.14*h),cam.y+.67*h-.14*d,cam.z-.198*u-w*(.67*d+.14*h)];
-                }else if(!p||e.drone)p=[x,y,z];
-                if(!local)stamp(...p,.45,tint,.97-age*10);
-                trail(p,end,.022,tint,(.76-age*8)*(local?.68:1));
-            }
-            if(e.hit || hypot(e.tx-x,e.ty-y,e.tz-z)>179)return;
-            const k=1-age/.26;
-            stamp(...end,.26*(1.5-k),tint,k*.86);
-            for(let i=1;i<=6;i++){
-                const a=i*2.4+e.id,b=sin(a*40)*1.9+1;
-                const dx=cos(a)*2,dz=sin(a)*2,dy=b-6*age;
-                const p=[end[0]+dx*age,end[1]+dy*age,end[2]+dz*age];
-                trail(p,[p[0]+dx*.043,p[1]+dy*.043,p[2]+dz*.043],.018*k,tint,k);
-            }
-        }else if(e.type==='glass'){
-            base(x,y,z,e.id);
-            for(let i=0;i<28;i++){
-                const a=i*2.4+e.id,l=age+.044;
-                const h=.074*(1-age/.65);
-                box(cos(a)*l*1.622,l*(2.4*sin(a*1.7)-8*age),sin(a)*l*1.373,
-                    h,.014,h*1.82,i%2?0xc4e7f3:edge,.22,age*11+a);
-            }
+        if(e.type==='shot'||e.blast){
+            rounds.draw(e,age,cam,self,muzzles,visible);
         }else if(e.type==='pulse'&&age<.29){
             const k=1-age/.29,origin=[x,y+1,z],light=0x63ecff;
             base(x,y,z);floor(6*(1-k*k),6*(1-k*k),.76*k,light);
@@ -571,6 +669,15 @@ ${bloodShader}
                 const mid=[(x+end[0])*.5,(y+1+end[1])*.5+.38*sin(i+age*50),(z+end[2])*.5];
                 trail(origin,mid,.033,light,k);trail(mid,end,.026,0xcbfdff,k);
                 stamp(...end,.47,light,k);
+            }
+        }else if(e.type==='crash'){
+            if(age>.55||!visible(x,y,z,2,0))return;
+            for(let i=0;i<13;i++){
+                const a=i*2.4+e.id,travel=.11+age*(1.8+.8*sin(i*11));
+                const lift=.21*sin(i*3)+age*(1.1+2.3*cos(i*7)-9.8*age);
+                if(lift< -1)continue;
+                base(x+cos(a)*travel,y+lift,z+sin(a)*travel,a+age*12);
+                box(0,0,0,.048,.08+.09*(i%3),.028,i%3?0x72949d:0xc4d4cb,.06,a+age*17);
             }
         }else if(e.type==='blast'){
             const k=1-age/.65,r=(e.radius||6)*(1-k*k);
@@ -594,27 +701,39 @@ ${bloodShader}
     return function draw(pass,cam,time,visible,battle){
         if(!battle)return 0;
         const {v,self}=battle,t=v.time;
-        if(t<lastTime){particles.length=0;eventCursor=0;gait.clear();impacts.reset();}
+        if(t<lastTime||match!==v.match){
+            particles.length=0;eventCursor=0;gait.clear();impacts.reset();scars.reset();
+            match=v.match;
+        }
         lastTime=t;
         for(const e of v.events)if(e.id>eventCursor){
             eventCursor=e.id;
-            if(e.type==='shot'&&e.hit)impacts.add(e,t,cam,self);
-            if(e.type==='shot'||e.type==='blast'||e.type==='pulse'||e.type==='glass'||e.type==='skill'||
+            if(e.acid)continue;
+            if(e.type==='crash'&&e.kind===7)particles.push(e);
+            scars.add(e,t,cam,self);
+            if(e.type==='shot'){
+                if(e.hit)impacts.add(e,t,cam,self);
+                particles.push(rounds.prepare(e,t));
+            }else if(e.type==='blast'&&e.pid>=0&&e.radius===8){
+                particles.push(rounds.prepare({...e,blast:[e.x,e.y,e.z,e.radius]},t));
+            }else if(e.type==='blast'||e.type==='pulse'||e.type==='skill'||
                 e.type==='heal'||e.type==='loot')particles.push(e);
         }
         while(particles.length&&t-particles[0].t>.65)particles.shift();
         muzzles.clear();
+        if(v.acid)for(const a of v.acid)acid(a,t,cam,visible);
         for(const o of v.items){
             const {type,x,y,z}=o;
-            const radius=type==='gate'?5:type==='grid'?4:3;
+            const radius=type==='grid'?4:3;
             if(!visible(x,y+1,z,radius,0))continue;
             const d=hypot(cam.x-x,cam.y-y,cam.z-z);
             if(d>140)continue;
             base(x,y,z,o.yaw);
             if(type==='shop'||type==='cache'||type==='med'||type==='ammo'){
                 Y+=o.lift||0;
-                supply(type,d<22,t);
+                supply(type,d,t);
             }
+            else if(type==='core')powerCore(o,t,v,d<35);
             else defence(o,t,v,d<35);
         }
         for(const p of v.players){
@@ -623,8 +742,9 @@ ${bloodShader}
             if(p.id!==self)survivor(p,t,v.events,hypot(cam.x-p.x,cam.z-p.z)<18);
             if(p.role===7&&p.buff>0)drone(t);
         }
-        for(const e of particles)effects(e,t-e.t,cam,self);
+        scars.draw(t,cam,visible,v.broken);
         impacts.draw(t,cam,visible);
+        for(const e of particles)effects(e,t-e.t,cam,self,visible);
         let tris=0;
         pass.setVertexBuffer(1,shape);pass.setPipeline(solid);pass.setBindGroup(0,group);
         for(const b of batches){

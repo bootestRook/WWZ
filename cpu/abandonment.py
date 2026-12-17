@@ -1,8 +1,8 @@
-"""Street-level damage for the survival map. All meshes are scenery.
+"""Street-level damage for the survival map.
 
 Use existing walls, lamp columns and vehicles as the solid parts of each
 composition. Deep projections are overhead, while the debris fans taper
-to ankle height out on the road. Keep gameplay colliders and IDs intact.
+to ankle height out on the road. Raised harbour rails have their own boxes.
 """
 from collections import defaultdict
 from math import atan2, cos, floor, hypot, pi, sin, tau
@@ -10,8 +10,9 @@ from random import Random
 
 from avenue import Mesh as Tubes
 from boulevard import Mesh
+from export_world import place_boxes, segment_box
 from curbside import EARTH, LEAF, MOSS, leaf, sheet, silt
-from street_detritus import CLAY, GLASS, PAPER, STONE, attach, bags, fragment, leaflet, splinter
+from street_detritus import CLAY, GLASS, PAPER, STONE, attach, bags, end_piece, fragment, leaflet, splinter
 
 
 IRON, RUST, INK = '#514c45', '#985235', '#292d2b'
@@ -211,9 +212,11 @@ def drift(rng):
     return mesh
 
 
-def rubbish(rng, tipped):
+def rubbish(rng, tipped, material):
     """Ripped refuse sacks, tins, food trays and the cart they spilled out of."""
     mesh, rods = bags(rng), Tubes()
+    # Keep the face boundaries until survival/litter.py separates the
+    # shootable pieces. The road dirt and paper fan stay where they are.
     if tipped:
         # Lay street furniture on one side. Re-seat its lowest point on grade.
         lo = min(tipped['v'][::3])
@@ -222,6 +225,8 @@ def rubbish(rng, tipped):
         for i, shade in enumerate(tipped['c']):
             a, b, c = tipped['i'][3*i:3*i+3]
             mesh.face(shade, vertices[c], vertices[b], vertices[a])
+        end_piece(mesh, material)
+    tins = []
     for i in range(19):
         x, z = rng.gauss(-.38, .98), rng.uniform(.42, 2.41)
         side = rng.uniform(.19, .68)
@@ -230,20 +235,25 @@ def rubbish(rng, tipped):
             end = (x+cos(a)*.22, .056, z+sin(a)*.22)
             rods.tube((x, .056, z), end, .056, .056, rng.choice(STRIPE), 7, True)
             rods.tube(end, (end[0]+cos(a)*.01, .056, end[2]+sin(a)*.01), .051, .051, '#bba989', 7, True)
+            tins.append(len(rods.c))
         else:
             fragment(mesh, rng, x, -.009, z, side, side*.26, side*.74,
                      rng.choice(('#bfab82', '#d5c5a4', '#867148', '#325b59')), a)
+            end_piece(mesh, 'scraps')
+    for end in tins:
+        end_piece(mesh, 'scraps', len(mesh.data['c'])+end)
     attach(mesh, rods)
     fan(mesh, rng, -.41, .23, 6.86, 9.25, 'wrapping')
+    end_piece(mesh, None)
     return mesh
 
 
-def harbour_fence(rng):
+def harbour_fence(rng, bays=6):
     """Damaged railing on the existing three-metre park retaining wall."""
     mesh, rods = Mesh(), Tubes()
-    for i in range(7):
-        x = -6+i*2
-        mesh.box(RUST, x, 2.57, .044, .182, 2.96, .178)
+    for i in range(bays+1):
+        x = -bays+i*2
+        mesh.box(RUST, x, 2.57, .044, .182, 2.96, .178, solid=True)
         mesh.box(IRON, x, 3.08, .068, .267, .276, .204)
         if not i:
             continue
@@ -252,7 +262,9 @@ def harbour_fence(rng):
                 end = (x-.48, y-.86, .55)
             else:
                 end = (x, y, .055)
-            rods.tube((x-2, y, .055), end, .058, .058, RUST, 6)
+            start = (x-2, y, .055)
+            rods.tube(start, end, .058, .058, RUST, 6)
+            mesh.shapes.append(segment_box(start, end, .116))
         if rng.random() < .59:
             continue
         cable(rods, (x-2, 4.06, .045), (x, 4, .045), rng.uniform(.91, 2.65), .039)
@@ -328,9 +340,11 @@ def spill(rng, kind):
             rods.tube((-1, .161, j*.18), (rng.uniform(1.04, 2.79), .022, j*.2+.48),
                       .021, .021, RUST, 4)
     elif kind == 'freight':
+        end_piece(mesh, None)
         for i in range(13):
             splinter(mesh, rng, rng.uniform(-2, 2), .037, rng.uniform(-.36, 1.83),
                      rng.uniform(.58, 2.96), rng.uniform(-.52, .91), rng.uniform(-.1, .1), .23)
+            end_piece(mesh, 'boards')
         for x in (-2.75, 2.6):
             z = rng.uniform(-.23, 1.29)
             dx, dz = rng.uniform(-.29, .31), rng.choice((-.52, .56))
@@ -339,6 +353,7 @@ def spill(rng, kind):
             rods.tube(at(0), at(1), .168, .168, rng.choice(STRIPE), 9, True)
             for t in (.17, .83):
                 rods.tube(at(t), at(t+.031), .175, .175, IRON, 9)
+            end_piece(mesh, 'metal', len(mesh.data['c'])+len(rods.c))
     else:
         # The light canvas is folded and torn away from a fallen frame.
         shade = rng.choice(STRIPE)
@@ -423,10 +438,13 @@ def dress_city(w):
     sites = [(p['x'], p['z']) for p in w['salvage'] if p['y'] == 0]
     rng = Random(2704)
     variants = defaultdict(list)
+    colliders = {}
 
     def register(name, mesh):
         key = f'Strand/{name}{len(variants[name])}'
         meshes[key] = mesh.data
+        if mesh.shapes:
+            colliders[key] = mesh.shapes
         variants[name].append(key)
 
     for kind in ('shutter', 'works', 'breach'):
@@ -438,7 +456,8 @@ def dress_city(w):
     for _ in range(5):
         register('skid', skid(rng))
     for name in ('scooter', 'handcart', None, 'pallet', None):
-        register('rubbish', rubbish(rng, meshes[name] if name else None))
+        register('rubbish', rubbish(rng, meshes[name] if name else None,
+                                     'wood' if name == 'pallet' else 'metal'))
     for _ in range(3):
         register('fence', harbour_fence(rng))
     for width in (1.5, 2):
@@ -447,6 +466,9 @@ def dress_city(w):
     for _ in range(6):
         register('drift', drift(rng))
     register('barge', barge())
+    for bays in (3, 4):
+        for _ in range(3):
+            register(f'fence{bays}_', harbour_fence(rng, bays))
     # New details must not affect the street selection when their mesh changes.
     rng = Random(39172)
     initial = len(objects)
@@ -456,9 +478,10 @@ def dress_city(w):
         key = rng.choice(variants[name]) if name in variants else name
         # StreetProps is the renderer's existing distance-cull category.
         prefix = 'Harbour' if name == 'barge' else 'StreetProps'
+        m = [c, 0, -s, 0, 1, 0, s, 0, c, x, y, z]
         objects.append({'id': f'{prefix}/Strand_{len(objects)}', 'layer': 1,
-                        'mesh': key, 'mat': mat, 'shapes': [],
-                        'm': [c, 0, -s, 0, 1, 0, s, 0, c, x, y, z]})
+                        'mesh': key, 'mat': mat, 'm': m,
+                        'shapes': place_boxes(m, colliders.get(key, ()))})
 
     # Existing level slabs define the eligible ground. Mesh-only road paint
     # sits 12 mm above it. Avoid the elevated and sunken sections entirely.
@@ -528,9 +551,14 @@ def dress_city(w):
 
     for x, z, yaw in [(-362, 90, .084), (-175, 91, -.13), (228, 99, .18)]:
         put('barge', x, z, yaw, -.61)
-    for x in (369.5, 382.9, 399.7):
-        put('fence', x, -2, 0)
-        put('fence', x+.97, -11, pi)
+    # Keep all three ten-metre ramp mouths clear on the raised quay.
+    # The north edge has ramps at 369 and 395, the south one at 369.
+    for x, south, sx, north, nx in (
+            (369.5, 'fence4_', 378.35, 'fence4_', 378.25),
+            (382.9, 'fence', 388.55, 'fence4_', 386.5),
+            (399.7, 'fence', 400.75, 'fence3_', 403.5)):
+        put(south, sx, -2, 0)
+        put(north, nx, -11, pi)
         for t in (-4, 0, 4):
             put(rng.choice(('Curb/Rush3', 'Curb/Brush1', 'Curb/Brush2')), x+t, -1.74, rng.random()*pi)
         put(rng.choice(('rubbish', 'garden', 'masonry')), x, -.47, rng.uniform(-.47, .47))

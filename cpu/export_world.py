@@ -40,6 +40,21 @@ def compose(parent, local):
     return basis + point(parent, *local[9:])
 
 
+def segment_box(p, q, width):
+    """A square rail with its local Z axis along the two visible endpoints."""
+    x, y, z = (b-a for a, b in zip(p, q))
+    flat = math.hypot(x, z)
+    length = math.hypot(flat, y)
+    c, s = (z/flat, x/flat) if flat else (1, 0)
+    u, v = flat/length, y/length
+    m = [c, -s*v, x/length, 0, u, v, -s, -c*v, z/length]
+    return {"m": m + [(a+b)/2 for a, b in zip(p, q)], "size": [width, width, length]}
+
+
+def place_boxes(m, boxes):
+    return [{"size": b["size"], "m": compose(m, b["m"])} for b in boxes]
+
+
 def array_mesh(surfaces, resources):
     vertices, indices, colors = [], [], []
     for surface in surfaces.split("}, {"):

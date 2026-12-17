@@ -9,7 +9,7 @@ function createHands(canvas) {
     layout(location=2) in vec3 dye;
     layout(location=3) in vec3 attr;
     uniform vec3 offset, angles, hand, cell;
-    uniform vec4 pulse;
+    uniform vec4 pulse,plume;
     uniform vec2 projection;
     out vec3 color, n, local, eye;
     flat out int surface;
@@ -30,13 +30,14 @@ function createHands(canvas) {
         vec3 v=pos-pivot;
         if(attr.y==1.)v+=hand;
         if(attr.y==2.)v+=cell;
+        if(attr.y==3.)v.z-=plume.w;
         eye=tilt(v)+pivot+offset;
         // Leave the elbows outside the picture while the wrists follow the prop.
         eye=mix(eye,pos+vec3(16.,-16.,0.),attr.z);
         if(surface==7){
             // A spark billboard shares the projection of its animated emitter.
             local.xy=normal.xy;
-            eye.xy+=normal.xy*(5.+7.*pulse.x);
+            eye.xy+=normal.xy*plume.xy*(.46+.54*pulse.x);
         }
         gl_Position=vec4(projection*eye.xy,eye.z-2.,eye.z);
     }`;
@@ -44,8 +45,8 @@ function createHands(canvas) {
     precision highp float;
     in vec3 color,n,local,eye;
     flat in int surface;
-    uniform vec4 pulse;
-    uniform vec3 accent;
+    uniform vec4 pulse,plume;
+    uniform vec3 accent,flameTint;
     uniform float charge;
     out vec4 pixel;
     float grain(vec3 p) {
@@ -58,11 +59,11 @@ function createHands(canvas) {
             if(pulse.x<=.001)discard;
             vec2 uv=local.xy;
             float r=length(uv),a=atan(uv.y,uv.x+.00001)+pulse.y;
-            float lobe=cos(a*5.+r*1.4)+.24*cos(11.*a+.85);
-            float flare=pow(clamp(lobe,0.,1.),8.);
-            float glow=max(0.,1.-r)*(.72+.46*flare);
-            float heat=1.-smoothstep(.0,.44+.56*flare,r);
-            vec3 flame=mix(vec3(1.,.31,.04),vec3(1.,1.,.8),heat);
+            float lobe=cos(a*plume.z+r*.83)+.24*cos(11.*a+.85);
+            float flare=pow(clamp(lobe,0.,1.),4.);
+            float glow=max(0.,1.-r)*(.51+.86*flare);
+            float heat=1.-smoothstep(.06,.37+.63*flare,r);
+            vec3 flame=mix(flameTint,vec3(1.,1.,.87),heat);
             float clearReticle=smoothstep(.034,.067,length(eye.xy)/eye.z);
             pixel=vec4(flame,pulse.x*min(1.,glow+heat)*clearReticle);
             return;
@@ -101,7 +102,7 @@ function createHands(canvas) {
             if(wear>.975 && dust>.63)base+=vec3(.08,.075,.06);
         }
         vec3 rgb=(base*light+(shine*(.052+.22*metal)+rim*(.07+.11*metal))*vec3(.84,.94,1.))*occlusion;
-        rgb+=pulse.x*vec3(.78,.32,.08)*(.08+.82*smoothstep(30.,74.,local.z))*(.45+.55*sky);
+        rgb+=pulse.x*flameTint*.81*(.08+.82*smoothstep(30.,74.,local.z))*(.45+.55*sky);
         rgb+=vec3(.12,.48,.31)*pulse.z*max(0.,N.y);
         rgb+=accent*pulse.w*(.16+.4*rim);
         pixel=vec4(rgb,1.);
@@ -197,11 +198,13 @@ function createHands(canvas) {
                 block(x,2.3,(tip+sleeve)*.5,.93,.31,tip-sleeve,lamp,.1,6);
             }
         }
+        if(gun===2)joint=3;
         if(gun===2 || heavy)for(let s of [-1,1]){
             const x=(d+.3)*s;
             block(x,-.38,54,3.0,6.4,18,charcoal,1.23);
             for(let i=0;i<4;i++)block(x,-.38,46+i*3.8,3.25,6.8,1.86,color,1.28);
         }
+        joint=0;
         if(heavy){
             // Ceramic reservoir on the heavy model.
             loft([[30,-5,-1.8,4,6],[32,-6,-1.8,7,9,2.3],[43,-6,-1.8,6,8,2.3]],navy);
@@ -331,14 +334,14 @@ function createHands(canvas) {
             gl.enableVertexAttribArray(i);
             gl.vertexAttribPointer(i,3,gl.FLOAT,false,48,i*12);
         }
-        return {vao,solid};
+        return {vao,solid,tip};
     }
     let uniforms,models;
     function setup(){
         const prog=program();
         gl.useProgram(prog);
         uniforms={};
-        for(const key of ['projection','offset','angles','hand','cell','pulse','charge','accent'])
+        for(const key of ['projection','offset','angles','hand','cell','pulse','plume','flameTint','charge','accent'])
             uniforms[key]=gl.getUniformLocation(prog,key);
         models=paint.map((_,gun)=>mesh(gun));
         gl.disable(gl.DITHER);
@@ -367,6 +370,12 @@ function createHands(canvas) {
     const motion=[
         [34,.64,1,.94,.018],[45,.73,.91,.82,.026],[19,.56,1.23,1.19,.025],
         [28,.74,1.18,.85,.009],[26,.66,1.11,.94,.03],[32,.58,.91,1.29,.037]
+    ];
+    // Width, height, lobe count, decay, and reflected colour.
+    const flashes=[
+        [12,12,5,.059,1,.47,.12],[8,10,3,.041,.47,1,.78],
+        [19,15,7,.083,1,.27,.044],[17,7,4,.072,.55,.81,1],
+        [17,13,6,.063,1,.36,.064],[8,9,4,.053,1,.66,.26]
     ];
     return function draw(p,dt,events,ads,lookX=0,lookY=0){
         const ratio=min(devicePixelRatio,2560/innerWidth,1440/innerHeight);
@@ -418,7 +427,8 @@ function createHands(canvas) {
             burst=min(1,burst+.32*shots);
         }
         const impact=min(1.65,kick+.18*burst);
-        const flash=(1-ramp(.002,.061,shot))*(1-.34*ramp(.025,.08,dt));
+        const [fx,fy,lobes,duration,r,g,b]=flashes[p.gun];
+        const flash=(1-ramp(.002,duration,shot))*(1-.34*ramp(.025,.08,dt));
         // Stow the previous model, then present the new one within the
         // simulation's switch delay. The outgoing display keeps its own charge.
         const stow=drawTime<.061;
@@ -447,6 +457,7 @@ function createHands(canvas) {
         const glow=bump(0,.68,heal),cast=bump(0,.42,skill);
         work=ease(work,p.progress>0?1:0,12,dt);
         const reach=max(work,glow,cast)*(1-grasp)*(1-swing);
+        const pump=gun===2?4.4*ramp(.123,.207,shot)*(1-ramp(.216,.325,shot))*(1-grasp)*(1-swing):0;
         const aspect=width/height,zoom=max(.78,min(1,aspect/1.32));
         const wide=min(1,aspect/(1.69*zoom));
         // Move in before lifting, keeping the top of the sight out of the
@@ -456,15 +467,19 @@ function createHands(canvas) {
             +(.16*breath-.61*move*cos(step*2))*(1-.52*aim)-(gun===3?1.65*sin(aim*PI):0);
         const twist=max(-1,min(1,swayX*4))*(1-.81*aim);
         const nod=max(-1,min(1,swayY*4))*(1-.78*aim);
-        gl.uniform3f(uniforms.offset,x+twist,y+nod-.5*rotate+.69*swing+.37*impact,
-            -2*aim+1.8*sprint-(1.65+1.03*free)*impact*depth-3.8*rotate+9*swing+1.2*snap);
-        gl.uniform3f(uniforms.angles,wide*(-.105*free-.32*sprint-.24*swing+.11*rotate)-.042*twist,
-            .08*free-.09*sprint+impact*arc*(.035+.034*free)-.105*rotate-.18*raise+.055*swing+.026*nod,
-            free*(-.057+.031*bob-.15*reach)-.32*sprint+.46*rotate-.31*raise+.17*swing+.073*twist+impact*roll*sin(seed));
+        const ox=x+twist,oy=y+nod-.5*rotate+.69*swing+.37*impact;
+        const oz=-2*aim+1.8*sprint-(1.65+1.03*free)*impact*depth-3.8*rotate+9*swing+1.2*snap;
+        const yaw=wide*(-.105*free-.32*sprint-.24*swing+.11*rotate)-.042*twist;
+        const pitch=.08*free-.09*sprint+impact*arc*(.035+.034*free)-.105*rotate-.18*raise+.055*swing+.026*nod;
+        const bank=free*(-.057+.031*bob-.15*reach)-.32*sprint+.46*rotate-.31*raise+.17*swing+.073*twist+impact*roll*sin(seed);
+        gl.uniform3f(uniforms.offset,ox,oy,oz);
+        gl.uniform3f(uniforms.angles,yaw,pitch,bank);
         gl.uniform3f(uniforms.hand,-8*pull-5*reach,-14*pull+8*reach+1.6*snap+grasp*2,
-            (44-palmZ[gun])*grasp-4*pull-5*reach);
+            (44-palmZ[gun])*grasp-4*pull-5*reach-pump);
         gl.uniform3f(uniforms.cell,-8*pull,-14*pull,-4*pull);
         gl.uniform4f(uniforms.pulse,flash,seed,glow,cast);
+        gl.uniform4f(uniforms.plume,fx,fy,lobes,pump);
+        gl.uniform3f(uniforms.flameTint,r,g,b);
         gl.uniform1f(uniforms.charge,stow?oldCharge:charge);
         gl.uniform2f(uniforms.projection,1.68*zoom/aspect,1.68*zoom);
         const tint=parseInt(ROLES[p.role].color.slice(1),16);
@@ -473,6 +488,12 @@ function createHands(canvas) {
         gl.bindVertexArray(model.vao);
         gl.drawArrays(gl.TRIANGLES,0,model.solid);
         if(flash>0)gl.drawArrays(gl.TRIANGLES,model.solid,6);
+        // Mirror the vertex shader at the muzzle centre. Return the projected
+        // offset in half-screen heights, including sight lift and recoil.
+        const mx=-.1*sin(bank),my=.1*cos(bank),mz=model.tip-38;
+        const z=mz*cos(pitch)-my*sin(pitch);
+        const k=1.68*zoom*Math.max(1,1.18/aspect)/(38+oz+z*cos(yaw)-mx*sin(yaw));
+        return [k*(ox+mx*cos(yaw)+z*sin(yaw)),k*(oy+my*cos(pitch)+mz*sin(pitch))];
     };
 }
 

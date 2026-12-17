@@ -28274,6 +28274,15 @@ _surfaces = [{
 "vertex_data": PackedByteArray("AAAAAOOlmzwAAAAA001ivuOlmzzTTWK+001iPuOlmzzTTWK+hA3PvuOlmzyEDc++hA3PPuOlmzyEDc++001iPuOlmzzTTWI+hA3PPuOlmzyEDc8+001ivuOlmzzTTWI+hA3PvuOlmzyEDc8+/3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+//3///wAA/7//f///AAD/v/9///8AAP+/")
 }]
 
+[sub_resource type="BoxShape3D" id="BoxShape3D_stop0"]
+size = Vector3(0.13, 3, 0.13)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_stop1"]
+size = Vector3(0.48, 1.23, 0.12)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_stop2"]
+size = Vector3(0.8, 0.8, 0.14)
+
 [sub_resource type="ArrayMesh" id="ArrayMesh_0gy3o"]
 resource_name = "shelter"
 _surfaces = [{
@@ -65449,6 +65458,20 @@ shape = SubResource("BoxShape3D_ondn0")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 41.150024, 0, -115)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0243" unique_id=1845136297]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0243/Body" unique_id=1482259433]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0243/Body" unique_id=2084799084]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0243/Body" unique_id=106347291]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="lost_0244" type="MeshInstance3D" parent="StreetProps" unique_id=1876338203]
 transform = Transform3D(0.99026805, 0, -0.1391731, 0, 1, 0, 0.1391731, 0, 0.99026805, 37, 0, -114.869995)
 mesh = SubResource("ArrayMesh_4vuci")
@@ -65518,6 +65541,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0251" type="MeshInstance3D" parent="StreetProps" unique_id=850932876]
 transform = Transform3D(-1, 0, -8.742278e-08, 0, 1, 0, 8.742278e-08, 0, -1, -25.929993, 0, -114.67001)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0251" unique_id=2051538505]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0251/Body" unique_id=462266644]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0251/Body" unique_id=1361168263]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0251/Body" unique_id=833258233]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0252" type="MeshInstance3D" parent="StreetProps" unique_id=205651720]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -30.700012, 0, -112)
@@ -68357,6 +68394,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -27, 0, -470)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0573" unique_id=1751631632]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0573/Body" unique_id=1167340842]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0573/Body" unique_id=611691822]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0573/Body" unique_id=68996815]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="bus_0574" type="MeshInstance3D" parent="StreetProps" unique_id=108403078]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -29.649994, 0, -465.3)
 mesh = SubResource("ArrayMesh_md30o")
@@ -68417,6 +68468,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(-0.059306417, 0, 0.9982398, 0, 1, 0, -0.9982398, 0, -0.059306417, -31.269989, 0, -231.39001)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0580" unique_id=2088744746]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0580/Body" unique_id=653348960]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0580/Body" unique_id=1619333039]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0580/Body" unique_id=1244064109]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="case_0581" type="MeshInstance3D" parent="StreetProps" unique_id=1642037632]
 transform = Transform3D(0.959314, 0, 0.28234145, 0, 1, 0, -0.28234145, 0, 0.959314, -32.070007, 0, -230.35999)
 mesh = SubResource("ArrayMesh_wd4he")
@@ -68466,6 +68531,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0586" type="MeshInstance3D" parent="StreetProps" unique_id=2511827]
 transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, -349.33002, 0, -171)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0586" unique_id=1129888288]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0586/Body" unique_id=466013944]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0586/Body" unique_id=711203319]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0586/Body" unique_id=509686039]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0587" type="MeshInstance3D" parent="StreetProps" unique_id=1309472117]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -344.63, 0, -168.35)
@@ -68526,6 +68605,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0593" type="MeshInstance3D" parent="StreetProps" unique_id=3238951]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -233, 0, -238.5)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0593" unique_id=1878085026]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0593/Body" unique_id=2036683466]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0593/Body" unique_id=577808047]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0593/Body" unique_id=450220000]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="case_0594" type="MeshInstance3D" parent="StreetProps" unique_id=1560820320]
 transform = Transform3D(0.22495104, 0, -0.97437006, 0, 1, 0, 0.97437006, 0, 0.22495104, -234, 0, -239.35)
@@ -68613,6 +68706,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 308.28998, 0, -236.5)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0603" unique_id=794829556]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0603/Body" unique_id=817170068]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0603/Body" unique_id=748517121]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0603/Body" unique_id=1122133659]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="bus_0604" type="MeshInstance3D" parent="StreetProps" unique_id=1607917095]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 303.59003, 0, -239.15)
 mesh = SubResource("ArrayMesh_md30o")
@@ -68672,6 +68779,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0610" type="MeshInstance3D" parent="StreetProps" unique_id=117356316]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -195.34, 0, -149.5)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0610" unique_id=486169108]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0610/Body" unique_id=2107793972]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0610/Body" unique_id=1396316709]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0610/Body" unique_id=1638892750]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0611" type="MeshInstance3D" parent="StreetProps" unique_id=885190610]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, -200.04001, 0, -152.15)
@@ -68733,6 +68854,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(-0.98849386, 0, 0.15126087, 0, 1, 0, -0.15126087, 0, -0.98849386, 168.95001, 0, -174.98001)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0617" unique_id=1788312673]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0617/Body" unique_id=1346393936]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0617/Body" unique_id=420203776]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0617/Body" unique_id=1480096846]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="bus_0618" type="MeshInstance3D" parent="StreetProps" unique_id=1029881023]
 transform = Transform3D(0.1512608, 0, 0.9884939, 0, 1, 0, -0.9884939, 0, 0.1512608, 173.20001, 0, -171.65)
 mesh = SubResource("ArrayMesh_md30o")
@@ -68792,6 +68927,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0624" type="MeshInstance3D" parent="StreetProps" unique_id=1207492898]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 370.78003, 0, -146.5)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0624" unique_id=1934068849]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0624/Body" unique_id=672701609]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0624/Body" unique_id=314698861]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0624/Body" unique_id=497440342]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0625" type="MeshInstance3D" parent="StreetProps" unique_id=1355341949]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 366.08002, 0, -149.15)
@@ -68853,6 +69002,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 319.86, 0, -42.5)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0631" unique_id=1682584277]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0631/Body" unique_id=1190552828]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0631/Body" unique_id=1268907225]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0631/Body" unique_id=855610767]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="bus_0632" type="MeshInstance3D" parent="StreetProps" unique_id=321673848]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 315.15997, 0, -45.150024)
 mesh = SubResource("ArrayMesh_md30o")
@@ -68912,6 +69075,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0638" type="MeshInstance3D" parent="StreetProps" unique_id=70827976]
 transform = Transform3D(0.948876, 0, 0.31564903, 0, 1, 0, -0.31564903, 0, 0.948876, -274.88, 0, -11.98999)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0638" unique_id=1696373607]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0638/Body" unique_id=1732145099]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0638/Body" unique_id=253996899]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0638/Body" unique_id=1495462379]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0639" type="MeshInstance3D" parent="StreetProps" unique_id=516607462]
 transform = Transform3D(0.31564906, 0, -0.948876, 0, 1, 0, 0.948876, 0, 0.31564906, -280.18, 0, -13.02002)
@@ -68973,6 +69150,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 127.31, 0, -18)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0645" unique_id=244449657]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0645/Body" unique_id=1610750355]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0645/Body" unique_id=1005203621]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0645/Body" unique_id=985683407]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="bus_0646" type="MeshInstance3D" parent="StreetProps" unique_id=1882883394]
 transform = Transform3D(-4.371139e-08, 0, -1, 0, 1, 0, 1, 0, -4.371139e-08, 122.609985, 0, -20.650024)
 mesh = SubResource("ArrayMesh_md30o")
@@ -69032,6 +69223,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0652" type="MeshInstance3D" parent="StreetProps" unique_id=353632047]
 transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, -214.78, 0, -410.5)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0652" unique_id=786051690]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0652/Body" unique_id=959051018]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0652/Body" unique_id=823403279]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0652/Body" unique_id=889013271]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0653" type="MeshInstance3D" parent="StreetProps" unique_id=109944108]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, -210.07999, 0, -407.85)
@@ -69093,6 +69298,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(0.9862856, 0, 0.1650476, 0, 1, 0, -0.1650476, 0, 0.9862856, 148.21002, 0, -368.78998)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0659" unique_id=2107532568]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0659/Body" unique_id=1652115851]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0659/Body" unique_id=1882654649]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0659/Body" unique_id=711304243]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="case_0660" type="MeshInstance3D" parent="StreetProps" unique_id=29450363]
 transform = Transform3D(0.38268343, 0, -0.9238795, 0, 1, 0, 0.9238795, 0, 0.38268343, 147.63, 0, -368.72)
 mesh = SubResource("ArrayMesh_wd4he")
@@ -69129,6 +69348,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(0.034899496, 0, 0.99939084, 0, 1, 0, -0.99939084, 0, 0.034899496, -151.51999, 0, -358.7)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0663" unique_id=840505261]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0663/Body" unique_id=2146829572]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0663/Body" unique_id=1614525562]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0663/Body" unique_id=941859735]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="lost_0664" type="MeshInstance3D" parent="StreetProps" unique_id=1755467799]
 transform = Transform3D(0.06975651, 0, 0.9975641, 0, 1, 0, -0.9975641, 0, 0.06975651, -152.89001, 0, -352.72998)
 mesh = SubResource("ArrayMesh_4vuci")
@@ -69158,6 +69391,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0667" type="MeshInstance3D" parent="StreetProps" unique_id=578262972]
 transform = Transform3D(0.9998766, 0, -0.015707316, 0, 1, 0, 0.015707316, 0, 0.9998766, -56.51999, 0, -103.359985)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0667" unique_id=1421574190]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0667/Body" unique_id=962185954]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0667/Body" unique_id=1058695044]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0667/Body" unique_id=1565384524]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0668" type="MeshInstance3D" parent="StreetProps" unique_id=1225990949]
 transform = Transform3D(-0.015707368, 0, -0.9998766, 0, 1, 0, 0.9998766, 0, -0.015707368, -61.179993, 0, -106.07999)
@@ -69219,6 +69466,20 @@ shape = SubResource("BoxShape3D_1qabi")
 transform = Transform3D(-0.9907478, 0, -0.13571562, 0, 1, 0, 0.13571562, 0, -0.9907478, 414.52002, 0, -4.799988)
 mesh = SubResource("ArrayMesh_3etex")
 
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0674" unique_id=272022573]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0674/Body" unique_id=312443796]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0674/Body" unique_id=297712505]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0674/Body" unique_id=155750461]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
+
 [node name="case_0675" type="MeshInstance3D" parent="StreetProps" unique_id=1161298141]
 transform = Transform3D(-0.35510704, 0, 0.93482566, 0, 1, 0, -0.93482566, 0, -0.35510704, 415.59998, 0, -4.340027)
 mesh = SubResource("ArrayMesh_wd4he")
@@ -69272,6 +69533,20 @@ shape = SubResource("BoxShape3D_1qabi")
 [node name="stop_0681" type="MeshInstance3D" parent="StreetProps" unique_id=538479071]
 transform = Transform3D(-1, 0, 8.742278e-08, 0, 1, 0, -8.742278e-08, 0, -1, 277.45, 0, -466)
 mesh = SubResource("ArrayMesh_3etex")
+
+[node name="Body" type="StaticBody3D" parent="StreetProps/stop_0681" unique_id=1775488821]
+
+[node name="Box0" type="CollisionShape3D" parent="StreetProps/stop_0681/Body" unique_id=535498748]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.63, 0)
+shape = SubResource("BoxShape3D_stop0")
+
+[node name="Box1" type="CollisionShape3D" parent="StreetProps/stop_0681/Body" unique_id=171418049]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.78, 0)
+shape = SubResource("BoxShape3D_stop1")
+
+[node name="Box2" type="CollisionShape3D" parent="StreetProps/stop_0681/Body" unique_id=1135348826]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.01, 0)
+shape = SubResource("BoxShape3D_stop2")
 
 [node name="bus_0682" type="MeshInstance3D" parent="StreetProps" unique_id=2044155051]
 transform = Transform3D(-4.371139e-08, 0, 1, 0, 1, 0, -1, 0, -4.371139e-08, 282.15002, 0, -463.35)

@@ -13,6 +13,14 @@ from build import world_data
 from salvage import dress_salvage
 from abandonment import dress_city
 from evacuation import strand_traffic
+from partitions import mark_partitions
+from street_life import dress_streets
+from inside_life import dress_inside
+from subway_sites import subway_sites
+from district_sites import district_sites
+from front_details import dress_walls
+from panes import split_windows
+from litter import split_litter
 
 def read(path):
     return path.read_text(encoding='utf-8')
@@ -26,17 +34,35 @@ def pack(data):
     return base64.b64encode(gzip.compress(data, 7, mtime=0)).decode('ascii')
 
 def simulation():
-    return '\n'.join([bundle(CPU,'motion.js rush.js'),
-        bundle(HERE/'sim','catalog.js wire.js lanes.js trace.js combat.js horde.js economy.js bots.js session.js')])
+    return '\n'.join([bundle(CPU,'motion.js rush.js voxels.js'),
+        bundle(HERE/'sim','catalog.js wire.js lanes.js trace.js surfaces.js breach.js combat.js horde.js economy.js bots.js session.js')])
 
 def scene():
     w = world_data()
     dress_salvage(w)
     strand_traffic(w)
     dress_city(w)
-    # Survival doesn't load break.js's debris pool at 20,000. The first
-    # reserved renderer slot here is voxelStart in cpu/voxels.js.
-    if len(w['objects'])>24000 or len(w['signs'])>256:
+    mark_partitions(w)
+    dress_streets(w)
+    w['outposts'] = district_sites(w)
+    dress_inside(w)
+    w['outposts'] = subway_sites(w) + w['outposts']
+    for point in w['outposts']:
+        point['lift'] = .014 if point['y'] < 0 else .018 if point['y'] == 0 else .004
+    dress_walls(w)
+    split_litter(w)
+    split_windows(w)
+    for o in w['objects']:
+        if o['mesh'].startswith('Fittings/') and not o['mesh'].startswith('Fittings/Courses'):
+            o['surface']='stone' if o['mesh'].startswith('Fittings/spall') else 'metal'
+        if o.get('mat')=='glass' and not o['mesh']:
+            # The skyline and some city blocks also have a glass finish.
+            # Only remove real panels, never a building's collision shell.
+            w0,h,d=o['size']
+            if min(w0,d)<=1 and max(w0,d)<=8 and h<=5 and (o['shapes'] or min(w0,d)<.2):
+                o['fragile']='glass'
+    # Cut panels allocate renderer slots beyond the immutable street records.
+    if len(w['objects'])>44000 or len(w['signs'])>256:
         raise ValueError('City outside renderer object limits')
     return pack(json.dumps(w,ensure_ascii=False,separators=(',',':'),allow_nan=False))
 
@@ -46,8 +72,8 @@ def scripts(sim):
         read(HERE/'sim/catalog.js'),
         'const infectedShader='+json.dumps(read(CPU/'infected.wgsl'))+';',
         bundle(CPU,'scene.js gpu-scene.js gpu-decals.js atmosphere.js infected.js infected-batch.js rush.js indirect.js gpu.js voxels.js dust.js'),
-        read(HERE/'sim/trace.js'),
-        bundle(HERE/'render','crowd.js impacts.js props.js worker.js')])
+        bundle(HERE/'sim','trace.js breach.js'),
+        bundle(HERE/'render','crowd.js impacts.js ordnance.js scars.js props.js worker.js')])
     ui = bundle(HERE/'ui','portrait.js menu.js hands.js hud.js sound.js tactical.js panels.js controls.js')
     main = '\n'.join(['"use strict";',sim,ui,bundle(HERE,'link.js client.js')])
     return worker,main

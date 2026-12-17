@@ -48,13 +48,185 @@ fn stripCoverage(dist:f32, width:f32, pixel:f32) -> f32 {
     return min(width/pixel,saturate((.5*(width+pixel)-abs(dist))/pixel));
 }
 
+// Signed distances to the nearest bed and vertical joint, in metres.
+// Separate mortar, shadow and bevel bands hold their width on approach.
+fn masonry(q:vec2f, pitch:vec2f, stagger:bool, width:f32, pixel:f32) -> vec3f {
+    var block = q/pitch;
+    if(stagger && (i32(floor(block.y))&1)==1){block.x+=.5;}
+    let joint = (fract(block+.5)-.5)*pitch;
+    let cut = select(joint.x,joint.y,abs(joint.y)<abs(joint.x));
+    let bed = stripCoverage(cut,width,pixel);
+    let bevel = stripCoverage(cut+.83*width,.65*width,pixel)
+        - stripCoverage(cut-.89*width,.78*width,pixel);
+    let tint = (blockSeed(block)-.5)*(1.-smoothstep(.28,.92,pixel/pitch.y));
+    return vec3f(bed,bevel,tint);
+}
+
+// The station, hospital and subway use glazed tile. Western mills expose
+// fired brick under the lime wash. Warehouses retain poured concrete. The
+// waterfront and east concourse have cut stone and framed spandrels.
+fn wallFinish(uv:vec2f, span:vec2f, center:vec3f, pixel:f32, base:vec3f,
+              light:vec3f, reflected:vec3f) -> vec3f {
+    let underground = center.y< -1.8 && center.z<60.;
+    let terminal = abs(center.x)<101. && center.z> -86. && center.z<58.;
+    let hospital = abs(center.x)<139. && center.z< -355.;
+    let west = center.x< -164.;
+    let perimeter = abs(center.x)>470. || center.z< -546.;
+    let mill = west && center.z< -172. && !perimeter;
+    // B1 colour changes follow the concourse, pressure gallery, parking
+    // deck and cold store in tools/bund/subway.gd, never the camera.
+    let garage = underground && center.x>249. && center.z> -130.;
+    let service = underground && (center.x< -105. || garage || (center.x>132. && center.z< -307.));
+    let cold = underground && center.x>364. && center.z< -133.;
+    let tile = (underground || hospital || terminal) && !service && !perimeter && span.y>2.25;
+    let stone = !underground && !perimeter && center.x>116. && center.z> -339.;
+    let seed = blockSeed(center.xz+center.y*.523);
+    let q = uv+.5*span;
+    let gap = min(q,span-q);
+    let drift = sheet(11,uv*vec2f(7.,11.)+seed*317.,pixel*11.);
+    let coord = uv+seed*vec2f(9.13,14.19)+.048*drift.ar;
+    let weather = sheet(11,coord*vec2f(27.,19.),pixel*27.);
+    let wear = sheet(11,coord*113.,pixel*113.);
+    let grain = sheet(11,coord.yx*351.,pixel*351.);
+    let grit = sheet(0,coord*817.,pixel*817.).g;
+    let detail = 1.-smoothstep(.007,.036,pixel);
+    let tooth = (.31*(grain.a-.5)+.93*(grit-.82))*detail;
+    let leak = smoothstep(.31,.88,.55*weather.g+.45*wear.g+.23*(grain.r-.5));
+    let moss = smoothstep(.32,.75,weather.r+.45*(wear.r-.5)+.37*(drift.r-.5));
+    let erosion = .48*weather.a+.29*wear.a+.13*grain.r+.10*drift.r+.36*tooth;
+    let chipped = smoothstep(.624,.672,erosion);
+    let mineral = base*vec3f(.83,.784,.714)*(.72+.54*grain.a+tooth);
+    let y = q.y;
+    let cap = span.y-y;
+    let foot = 1.-smoothstep(.04,.79,y+.39*(wear.a-.5)+.45*(weather.r-.5));
+    let section = span.x/max(1.,round(span.x/(3.87+1.91*seed)));
+    let rib = abs(fract(q.x/section+.5)-.5)*section;
+    var paint = base;
+    var gloss = .0;
+    if(cold){
+        // Insulated cold-room panels, corrugations, fasteners and rime.
+        let strip = fract(q.x/1.12)*1.12;
+        let seam = min(strip,1.12-strip);
+        let ribbed = stripCoverage(fract(strip/.14)-.5,.35,pixel/.14);
+        let screw = length(vec2f(seam-.046,(fract(q.y/.76)-.5)*.76));
+        let frost = smoothstep(.39,.81,erosion+.33*foot+.26*exp2(-13.*seam));
+        paint = mix(vec3f(.494,.623,.645),vec3f(.812,.868,.814),frost);
+        paint *= 1.-.094*ribbed-.69*stripCoverage(seam,.028,pixel)
+            +.21*stripCoverage(seam-.021,.013,pixel)-.51*stripCoverage(screw,.032,pixel);
+        paint = mix(paint,vec3f(.138,.267,.309),1.-smoothstep(.378,.41,y));
+        gloss = .25*smoothstep(-.185,.39,reflected.y)*(1.-frost);
+    }else if(tile){
+        let transit = underground && !hospital;
+        let market = transit && center.x>112.;
+        let pitch = select(vec2f(.342,.171),vec2f(.638,.327),terminal || market);
+        let cell = masonry(q,pitch,transit && !market,.006,pixel);
+        let belt = pitch.y*select(8.,4.,pitch.y>.3);
+        let sea = select(vec3f(.155,.402,.405),vec3f(.29,.538,.451),hospital);
+        let line = select(vec3f(.145,.365,.391),vec3f(.694,.329,.18),market);
+        let accent = select(sea,line,transit);
+        let ground = 1.-smoothstep(belt-pixel,belt+pixel,y);
+        let trim = stripCoverage(y-belt-1.5*pitch.y,pitch.y,pixel);
+        let toe = stripCoverage(y-.5*pitch.y,pitch.y,pixel);
+        let cream = mix(base,vec3f(.934,.878,.732),.38);
+        paint = mix(cream,accent,ground);
+        paint = mix(paint,accent*.62,trim+.71*toe);
+        let brass = stripCoverage(y-belt-.041,.066,pixel)*select(.13,.88,terminal || market);
+        paint = mix(paint,vec3f(.91,.651,.302),brass);
+        paint = mix(paint,vec3f(.28,.246,.193),cell.x*.84);
+        paint *= 1.+.155*cell.z+.28*cell.y;
+        // A missing tile exposes the rough adhesive in a complete rectangle.
+        let lost = smoothstep(.72,.79,.81*weather.a+.63*cell.z+.06*wear.r);
+        let damage = max(lost,chipped*.72);
+        paint = mix(paint,mineral*.75,damage);
+        paint *= 1.+.12*(1.-damage)-lost*.19*cell.y;
+        let glaze = smoothstep(-.27,.67,reflected.y+cell.z*.095);
+        gloss = (.066+.084*glaze)*(1.-damage)*(1.-cell.x)*(.76+.6*cell.z);
+    }else if(mill && span.x>.68){
+        let joint = masonry(q,vec2f(.262,.083),true,.01,pixel);
+        let clay = mix(vec3f(.483,.249,.166),vec3f(.839,.497,.331),joint.z+.5);
+        let ash = vec3f(.576,.529,.446)*(1.+.27*joint.z);
+        let brick = mix(select(clay,ash,seed<.25),vec3f(.74,.681,.549),joint.x*.78);
+        let expose = erosion+.19*foot+.085*moss+.254*(seed-.5);
+        let edge = stripCoverage(expose-.55,.031,max(.022,pixel));
+        let missing = smoothstep(.537,.572,expose);
+        let render = mix(base,vec3f(.706,.638,.466),.37);
+        let aged = mix(render,vec3f(.227,.34,.299),.74*(1.-smoothstep(1.16,1.19,y)));
+        paint = mix(aged,brick*(.97+.27*joint.y),missing)* (1.-.33*edge);
+        // The bays are tied by raised masonry piers, with an exposed
+        // header course at the eaves even where the render survives.
+        let pier = min(rib,abs(cap-.215))-.157;
+        paint *= .71+.29*smoothstep(.0,.125,pier);
+        paint = mix(paint,brick*(.93+.26*joint.y),1.-smoothstep(-pixel,pixel,pier));
+        paint *= 1.+.37*stripCoverage(pier,.022,pixel);
+    }else if(stone){
+        let low = span.y<3.6 || center.z> -152.;
+        let pitch = select(vec2f(1.26,.72),vec2f(.746,.311),low);
+        let cell = masonry(q,pitch,low,.016,pixel);
+        let plinth = 1.-smoothstep(pitch.y-.01,pitch.y+.01,y);
+        let reveal = min(gap.y-.185,rib-.134);
+        let frame = 1.-smoothstep(.0,.012+pixel,reveal);
+        let inset = mix(vec3f(.703,.641,.53),vec3f(.896,.858,.777),seed);
+        paint = mix(inset,vec3f(.314,.342,.321),.92*plinth);
+        paint *= 1.+.212*cell.z-.54*cell.x+.14*cell.y;
+        paint *= .67+.33*smoothstep(.0,.19,reveal);
+        paint = mix(paint,mix(vec3f(.455,.417,.324),vec3f(.75,.688,.56),seed),frame);
+        paint *= 1.+.29*stripCoverage(reveal+.019,.025,pixel)
+            -.53*stripCoverage(reveal+.052,.017,pixel);
+        paint = mix(paint,mineral,chipped*.81);
+    }else{
+        let pitch = vec2f(section/max(1.,round(section/1.71)),1.12);
+        let form = masonry(q,pitch,false,.021,pixel);
+        let hole = (fract(2.*q/pitch)-.5)*pitch*.5;
+        let radius = length(hole);
+        let tie = 1.-smoothstep(.019,.025+pixel,radius);
+        let rust = (1.-smoothstep(.012,.052,abs(hole.x)+.036*(wear.r-.5)))
+            *(1.-smoothstep(.0,.27,abs(hole.y)))*select(.13,1.,hole.y<0.);
+        paint *= 1.+.143*form.z-.38*form.x+.18*form.y;
+        let stripe = stripCoverage(y-1.16,.372,pixel)+stripCoverage(y-.884,.049,pixel);
+        let color = select(vec3f(.208,.396,.417),vec3f(.895,.516,.137),west || service);
+        let stencil = abs(fract((q.x+.43*y)*2.07)-.5);
+        let hatch = (1.-smoothstep(.36,.37+pixel,rib))*stripCoverage(stencil,.32,pixel*2.07);
+        let band = mix(color,vec3f(.163,.159,.135),hatch);
+        let visible = select(.0,.87,span.y>1.4 && center.y-span.y*.5<8. && (west || perimeter || service || seed>.33));
+        paint = mix(paint,band,visible*stripe*(1.-chipped));
+        paint = mix(paint,mineral,chipped*.75);
+        paint = mix(paint,vec3f(.411,.193,.072),rust*(.33+.62*leak)*detail);
+        paint *= 1.+detail*(-.79*tie+.29*stripCoverage(radius-.026,.008,pixel));
+        paint *= 1.-.73*stripCoverage(rib,.042,pixel)+.26*stripCoverage(rib-.037,.036,pixel);
+    }
+    // A coarse, independent damp field breaks up repeating cracks. Hold
+    // real-world grain size at arm's length, fading it before subpixel shimmer.
+    let crack = min(1.,.86*wear.b+.62*grain.b)*(.16+.84*moss);
+    let film = exp2(-.81*cap)*(.14+.53*leak)+.18*leak*moss;
+    let scuff = (.97+.18*(weather.r-.5)+.24*(wear.r-.5)+tooth)*(1.-.57*crack);
+    let dirt = mix(vec3f(1.),vec3f(.404,.353,.235),foot*(.72+.28*moss));
+    let shade = (1.-.33*exp2(-gap.x*12.))*(1.-min(.74,film));
+    return (paint*scuff+gloss)*light*dirt*shade;
+}
+
+// Underpasses expose form joints, not the puddles on the opposite face.
+// The street is split at openings, so line up its soffit in world space.
+fn soffit(q:vec2f,pixel:f32,base:vec3f) -> vec3f {
+    let pitch = vec2f(1.26,3.78);
+    let seam = masonry(q,pitch,false,.028,pixel);
+    let end = abs(fract(q.y/pitch.y+.5)-.5)*pitch.y;
+    let bleed = sheet(11,q*vec2f(22.,13.),pixel*22.);
+    let grit = sheet(11,q*147.,pixel*147.);
+    let leak = smoothstep(.31,.82,.52*bleed.r+.31*bleed.a+.17*grit.a);
+    let joint = 1.-.58*seam.x+.17*seam.y+.12*seam.z;
+    let stain = (.21+.47*leak)*exp2(-end*5.)+.22*leak;
+    return base*joint*(.98+.24*(grit.r-.5)-.36*grit.b-stain);
+}
+
 // A facade sheet covers four floors and four bays. Fit the grid to
 // complete bays and give each address its own service cores and floor plan.
 fn elevation(kind:i32, uv:vec2f, span:vec2f, center:vec3f, pixel:f32,
              base:vec3f, light:vec3f, reflected:vec3f, slope:vec2f) -> vec3f {
     let border = min(.5*span.x - abs(uv.x), .5*span.y - uv.y);
     if(border < .42){
-        return base * light * select(.82,.99,border<.112);
+        let stone = masonry(uv,vec2f(.426,.595),false,.014,pixel);
+        let casing = .88-.36*stone.x+.15*stone.y+.13*stone.z;
+        return base * light * casing * (1.+.25*stripCoverage(border-.091,.052,pixel));
     }
     let pitch = array<f32,8>(1,2.4,2.75,2,2.5,2.2,1.65,3.1);
     let block = blockSeed(center.xz);
@@ -68,7 +240,20 @@ fn elevation(kind:i32, uv:vec2f, span:vec2f, center:vec3f, pixel:f32,
     let cell = select(nominal,span/grid,tall);
     let bay = (uv + .5*span) / cell;
     let shift = floor(blockSeed(vec2f(floor(bay.y*.25),block*96.0))*4.0);
-    let panel = sheet(kind,(bay+vec2f(shift,floor(block*4.0)))*128.0, pixel*49.0);
+    // Match the jamb, sill and lintel of each baked 128 texel bay.
+    // Keep the masonry on the front plane and recess just the casement.
+    let openings = array<vec3f,8>(vec3f(0.),vec3f(43,32,108),vec3f(45,32,112),
+        vec3f(53,29,116),vec3f(30,25,119),vec3f(62,40,113),vec3f(58,6,125),vec3f(35,29,108));
+    let opening = openings[kind];
+    let extent = vec2f(opening.x,.5*(opening.z-opening.y))*cell/128.;
+    let inside = (fract(bay)-vec2f(.5,(opening.y+opening.z)/256.))*cell;
+    let frame = extent-abs(inside);
+    let edgeDist = min(frame.x,frame.y);
+    let near = 1.-smoothstep(.01,.047,pixel);
+    let lip = select(.153,.079,modern)*near;
+    let offset = clamp(slope*lip,-extent-inside,extent-inside);
+    let back = select(vec2f(0.),offset,edgeDist>0.);
+    let panel = sheet(kind,(bay+vec2f(shift,floor(block*4.0))+back/cell)*128.0, pixel*49.0);
     // Avoid a window jumping to the next block of glass at the lower sill.
     let tint = blockSeed(floor(bay)+center.xz);
     let height = center.y+uv.y;
@@ -98,6 +283,36 @@ fn elevation(kind:i32, uv:vec2f, span:vec2f, center:vec3f, pixel:f32,
     let chip = smoothstep(.38,.48,max(pane.x,pane.y)+.28*(streak.a-.5));
     let hole = select(0.,saturate(panel.a*1.94)*(1.-chip),broken);
     var shell = mix(mirrored,vec3f(.028,.036,.041)+.062*streak.r,hole);
+    if(near>0.){
+        let lime = sheet(0,(uv+block*3.13)*453.,pixel*453.);
+        let foot = uv.y+.5*span.y;
+        let bricks = kind==1 || kind==7;
+        let pitch = select(vec2f(.79,.42),vec2f(.27,.085),bricks);
+        let blocks = masonry(vec2f(uv.x,foot),pitch,bricks,.011,pixel);
+        let relief = 1.+.16*blocks.z-.32*blocks.x+.22*blocks.y+.85*(lime.g-.825);
+        let sill = inside.y+extent.y;
+        let drip = 1.-smoothstep(.03,.135,-frame.x);
+        let under = stripCoverage(sill+.123,.142,pixel)*drip;
+        let stone = shell*relief*(1.-.4*under);
+        let shade = smoothstep(.002,.002+pixel,edgeDist);
+        let inner = extent-abs(inside+back);
+        let reveal = 1.-smoothstep(.0,.009+pixel,min(inner.x,inner.y));
+        let dark = select(.52,.86,inner.y<inner.x && inside.y<0.);
+        let liner = vec3f(.573,.551,.495)*light*dark*(.85+.27*lime.r);
+        let gasket = stripCoverage(edgeDist-.023,.034,pixel);
+        let rain = stripCoverage(edgeDist+.027,.018,pixel);
+        // Faint opposite frontage behind the glazing bars. Keep the
+        // reflection off missing panes and out of the recessed jambs.
+        let street = uv+clamp(slope,vec2f(-4.),vec2f(4.))*12.;
+        let city = sheet(select(2,3,modern),street*vec2f(44.,32.),pixel*187.).rgb;
+        let reflectedLight = city*vec3f(.46,.53,.57)*(.53+.47*airy);
+        let reflection = panel.a*(1.-hole)*(.17+streak.g*.29);
+        let backlit = mix(shell,reflectedLight,reflection);
+        let casement = mix(backlit,liner,reveal)*(.94-.44*gasket);
+        let sillLip = stripCoverage(sill+.039,.048,pixel)*drip;
+        let trim = vec3f(.864,.821,.766)*light*(.57*rain+.62*sillLip);
+        shell = mix(shell,mix(stone,casement,shade)+trim,near);
+    }
     // Several bays of cladding can be missing together. Project the opening
     // onto the nearest ceiling, floor, return wall or dark rear partition.
     if(burn>.52 && span.y>10.){
@@ -424,7 +639,8 @@ fn distress(color:vec3f,p:vec3f,uv:vec2f,span:vec2f,n:vec3f,mat:u32,flags:u32,
 }
 
 fn surface(p:vec3f, local:vec3f, n:vec3f, ln:vec3f, base:vec3f, size:vec3f,
-           center:vec3f, flags:u32, dir:vec3f, d:f32, lit:f32, impact:vec4f) -> vec3f {
+           origin:vec4f, flags:u32, dir:vec3f, d:f32, lit:f32, impact:vec4f) -> vec3f {
+    let center = origin.xyz;
     let mat = (flags >> 10u) & 15u;
     let tower = (flags & 512u) != 0u;
     let side = abs(ln.x)>max(abs(ln.z),abs(ln.y));
@@ -452,8 +668,17 @@ fn surface(p:vec3f, local:vec3f, n:vec3f, ln:vec3f, base:vec3f, size:vec3f,
     let light = sky + sun + vec3f(.046,.042,.042) * (1.0-abs(n.y));
     var c = base * light;
     let broken = (flags&16384u)!=0u;
+    // Only structural boxes may receive wall courses. Rubble and street
+    // props can share their material, with a nonzero mesh index in origin.w.
+    let wall = origin.w==0. && !top && !tower && (flags&34u)==2u && mat==0u && span.y>.82 && span.x>.18;
+    let overhead = origin.w==0. && top && n.y< -.75 && !tower && (flags&2u)!=0u && min(span.x,span.y)>1.8;
     if(broken){
         c = fracture(uv,dot(local,ln),pixel,base,light,reflected,(flags&16u)!=0u,mat==4u);
+    }else if(wall){
+        c = wallFinish(uv,span,center,pixel,base,light,reflected);
+    }else if(overhead){
+        let axis = select(uv,uv.yx,span.x>span.y);
+        c = soffit(select(axis,p.xz,mat==12u),pixel,c);
     }else if(mat==10u){
         let crust = sheet(11,uv*356.,pixel*356.);
         c = mix(base,vec3f(.214,.055,.031),.65)*(.43+.65*crust.a)*(.15+light);
@@ -578,7 +803,7 @@ fn surface(p:vec3f, local:vec3f, n:vec3f, ln:vec3f, base:vec3f, size:vec3f,
             c = mix(c,vec3f(.815,.99,.983),.94*glassRim(p,uv,span,side,pixel));
         }
     }
-    if(!broken && mat!=5u && mat!=9u && mat!=10u && mat!=11u){
+    if(!broken && !wall && !overhead && mat!=5u && mat!=9u && mat!=10u && mat!=11u){
         c = distress(c,p,uv,span,n,mat,flags,pixel,lit,dir,top);
     }
     return airLight(c,dir,d);

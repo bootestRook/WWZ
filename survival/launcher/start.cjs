@@ -1,6 +1,6 @@
 'use strict';
-const {readFileSync, existsSync} = require('node:fs');
-const {join} = require('node:path');
+const {readFileSync, existsSync, mkdirSync, writeFileSync} = require('node:fs');
+const {join, basename} = require('node:path');
 const {pathToFileURL} = require('node:url');
 const {spawn} = require('node:child_process');
 const {once} = require('node:events');
@@ -11,6 +11,21 @@ const check = process.argv.includes('--check');
 const port = 19707;
 const conflict = '端口 '+port+' 已被其他程序或另一版本占用。请检查原有窗口。';
 
+function gameProfile(app) {
+    // Seed only the game's own Chromium profile, never the player's browser profile.
+    const dir=join(process.env.LOCALAPPDATA,'DuanChao',basename(app,'.exe'));
+    const prefs=join(dir,'Default','Preferences');
+    if (!existsSync(prefs)) {
+        mkdirSync(join(dir,'Default'),{recursive:true});
+        const automatic_fullscreen={
+            'file:///*,*':{setting:1},
+            ['http://127.0.0.1:'+port+',*']:{setting:1}
+        };
+        writeFileSync(prefs,JSON.stringify({profile:{content_settings:{exceptions:{automatic_fullscreen}}}}),{flag:'wx'});
+    }
+    return dir;
+}
+
 function openGame(url) {
     console.log('游戏入口　'+url);
     if (check || process.argv.includes('--no-open')) return;
@@ -18,7 +33,8 @@ function openGame(url) {
     for (const app of ['Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe']) {
         for (const dir of [process.env.ProgramFiles,process.env['ProgramFiles(x86)'],process.env.LOCALAPPDATA]) {
             if (!dir || !existsSync(join(dir,app))) continue;
-            const browser = spawn(join(dir,app),[url],{detached:true,stdio:'ignore'});
+            const args=['--user-data-dir='+gameProfile(app),'--no-first-run','--app='+url];
+            const browser = spawn(join(dir,app),args,{detached:true,stdio:'ignore'});
             browser.on('error',()=>console.error('请在 Edge 或 Chrome 中打开以上地址。'));
             browser.unref();
             return;

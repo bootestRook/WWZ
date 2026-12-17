@@ -10,6 +10,7 @@ class Mesh:
     def __init__(self):
         self.data = {"v": [], "i": [], "c": []}
         self.vertices = {}
+        self.shapes = []
 
     def face(self, color, *points):
         ids = []
@@ -33,7 +34,9 @@ class Mesh:
         for i in range(len(a)):
             self.face(color, a[i-1], b[i-1], b[i], a[i])
 
-    def box(self, color, x, y, z, w, h, d):
+    def box(self, color, x, y, z, w, h, d, solid=False):
+        if solid:
+            self.shapes.append({"m": IDENTITY[:9]+[x,y,z], "size": [w,h,d]})
         ring = [(x+w*i/2, y+h*j/2) for i, j in ((-1,-1),(1,-1),(1,1),(-1,1))]
         a = [(u, v, z-d/2) for u, v in ring]
         b = [(u, v, z+d/2) for u, v in ring]

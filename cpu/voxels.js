@@ -1,11 +1,12 @@
-// Keep 16-bit object IDs for the visibility buffer. These slots are only
-// occupied by *surviving* runs from cut panels and are reused after a reset.
+// The inspection build reserves 20,000+ for debris. Larger street scenes
+// start their surviving panel runs immediately after the last static ID.
 const voxelStart=24000,voxelEnd=64000;
 
-function createFracture(list,renderer,motion,changed){
-    const roots=new Map(),owners=new Int32Array(voxelEnd-voxelStart).fill(-1);
+function createFracture(list,renderer,motion,changed,stonePitch=.02){
+    const first=Math.max(voxelStart,list.length);
+    const roots=new Map(),owners=new Int32Array(voxelEnd-first).fill(-1);
     const free=[];
-    let next=voxelStart,limited=false;
+    let next=first,limited=false;
     const available=()=>voxelEnd-next+free.length;
 
     // All breakable wall and annex boxes in the exported level are axis-aligned.
@@ -16,7 +17,7 @@ function createFracture(list,renderer,motion,changed){
         let w=s.indexOf(Math.min(...s));
         if(o.part==='post')w=Math.abs(point[0])>Math.abs(point[2])?0:2;
         const v=w===1?2:1,u=3-w-v,glass=o.mat==='glass';
-        const pitch=(glass?.0125:.02)*(available()<6000?2:1);
+        const pitch=(glass?.0125:stonePitch)*(available()<6000?2:1);
         const width=Math.ceil(s[u]/pitch),height=Math.ceil(s[v]/pitch);
         const depth=Math.min(10,Math.ceil(s[w]/(glass?.12:.085)));
         return {u,v,w,glass,width,height,depth,dx:s[u]/width,dy:s[v]/height,dz:s[w]/depth,
@@ -157,7 +158,7 @@ function createFracture(list,renderer,motion,changed){
     }
     function release(a){
         for(const id of a.ids){
-            renderer.hide(id);owners[id-voxelStart]=-1;free.push(id);
+            renderer?.hide(id);owners[id-first]=-1;free.push(id);
         }
         a.ids.length=0;
     }
@@ -186,18 +187,18 @@ function createFracture(list,renderer,motion,changed){
         if(!prev||Math.hypot(point[u]-a.impact[u],point[v]-a.impact[v])>r*.55||
                 Math.abs(point[w])>s[w]*.5-.025||a.radius!==r){
             a.impact=point;a.radius=r;
-            renderer.strike(id,point,r);
+            renderer?.strike(id,point,r);
         }
-        renderer.hide(id);changed.add(id);
+        renderer?.hide(id);changed.add(id);
         for(const b of boxes){
             const slot=free.pop()??next++,p=m.slice(),size=[0,0,0];
             p[9+u]+=(b[0]+b[3])*dx*.5-s[u]*.5;
             p[9+v]+=(b[1]+b[4])*dy*.5-s[v]*.5;
             p[9+w]+=(b[2]+b[5])*dz*.5-s[w]*.5;
             size[u]=(b[3]-b[0])*dx;size[v]=(b[4]-b[1])*dy;size[w]=(b[5]-b[2])*dz;
-            a.ids.push(slot);owners[slot-voxelStart]=id;
-            renderer.parent(slot,id);
-            renderer.put(slot,{...o,m:p,size});
+            a.ids.push(slot);owners[slot-first]=id;
+            renderer?.parent(slot,id);
+            renderer?.put(slot,{...o,m:p,size});
             if(o.shapes.length){
                 shapes.push({m:p,size});
                 if(p[10]-size[1]*.5<1.5&&p[10]+size[1]*.5>1.5&&Math.max(size[0],size[2])>.08)
@@ -206,7 +207,7 @@ function createFracture(list,renderer,motion,changed){
         }
         // Keep the root's exported shape immutable for reset. The motion
         // index keys by object identity and snapshots each local shape.
-        motion.update(o,shapes);
+        motion?.update(o,shapes);
         const volume=b=>b.size[0]*b.size[1]*b.size[2];
         a.shapes=shapes.sort((l,r)=>volume(r)-volume(l));
         roots.set(id,a);
@@ -214,9 +215,9 @@ function createFracture(list,renderer,motion,changed){
     }
     function clear(){
         for(const id of roots.keys())clearRoot(id);
-        next=voxelStart;free.length=0;limited=false;
+        next=first;free.length=0;limited=false;
     }
-    function owner(id){return id>=voxelStart?owners[id-voxelStart]:id;}
+    function owner(id){return id>=first?owners[id-first]:id;}
     return {carve,clear,clearRoot,owner,has:id=>roots.has(id),solid:id=>roots.get(id).shapes,
         get limited(){const result=limited;limited=false;return result;},
         plan:()=>Array.from(roots.values()).flatMap(a=>a.map)};

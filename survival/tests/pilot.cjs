@@ -1,7 +1,8 @@
 // Read-only test driver. This method can run in each browser: all input
 // choices use its own view of the world, without consulting the LAN server.
 function createPilot(lanes,trace,id,count,createWayfinder){
-    let plan=[],wave=0,stage=0,buyAfter=0,hold=0,previous=0;
+    let plan=[],wave=0,stage=0,buyAfter=0,hold=0,previous=0,retreat;
+    const route=createWayfinder(trace);
     const dist=(a,p)=>Math.hypot(a[0]-p.x,a[2]-p.z);
     const nearest=(list,p)=>list.reduce((best,a,i)=>dist(a,p)<dist(list[best],p)?i:best,0);
     function station(deck){
@@ -18,7 +19,7 @@ function createPilot(lanes,trace,id,count,createWayfinder){
         const actions=[],cmd={actions,yaw:p.yaw,pitch:p.pitch,aim:false,fire:false};
         if(!p.hp)return cmd;
         if(wave!==v.wave){
-            wave=v.wave;stage=0;
+            wave=v.wave;stage=0;retreat=null;
             let sector=v.front;
             if(count===4&&v.flank){
                 if(id===3)sector=v.flank.index;
@@ -27,9 +28,9 @@ function createPilot(lanes,trace,id,count,createWayfinder){
             }
             if(p.z> -25&&Math.abs(p.x)<4)previous=4;
             if(wave===1){
-                const route=createWayfinder(trace)(p,{x:0,y:0,z:-75},null,true);
-                if(!route)throw Error('No route to the north entrance');
-                plan=[...route.map(q=>[q.x,q.y,q.z]),station(0)];
+                const path=route(p,{x:0,y:0,z:-75},null,true);
+                if(!path)throw Error('No route to the north entrance');
+                plan=[...path.map(q=>[q.x,q.y,q.z]),station(0)];
             }else plan=seek(p,previous,sector);
             previous=sector;
         }
@@ -69,7 +70,7 @@ function createPilot(lanes,trace,id,count,createWayfinder){
         if(can){
             if(p.gun!==5&&!p.ammo&&p.stock<65&&p.cash>=30)buy(0);
             else if(!p.med&&p.hp<68&&p.cash>=35)buy(1);
-            else if(v.gate<65&&p.cash>=115)buy(2);
+            else if(v.gate<65&&v.time-v.coreHit>=5&&p.cash>=115)buy(2);
         }
         if(v.time<hold)return cmd;
         if(!p.ammo&&!p.stock&&p.gun!==5)actions.push('secondary');
@@ -87,6 +88,21 @@ function createPilot(lanes,trace,id,count,createWayfinder){
             cmd.yaw=Math.atan2(-x,-z);cmd.pitch=Math.atan2(y,Math.hypot(x,z));cmd.aim=cmd.fire=true;
             if([2,3,5].includes(p.gun))actions.push('fire');
         }else if(p.ammo<(p.gun===4?32:12)&&p.stock&&!p.reload)actions.push('reload');
+        // Respond to the same alarm shown on the radar. A remote shopper
+        // can no longer keep the device alive by holding the repair button.
+        if(id===0 && !retreat && v.time-v.coreHit<5){
+            const core=v.items.find(o=>o.type==='core');
+            retreat=route(p,{x:core.x,y:core.y,z:core.z-5},null,true);
+        }
+        if(retreat?.length){
+            while(retreat.length && Math.hypot(retreat[0].x-p.x,retreat[0].z-p.z)<.55)retreat.shift();
+            if(retreat.length){
+                const x=retreat[0].x-p.x,z=retreat[0].z-p.z,k=Math.min(.4,1/Math.hypot(x,z));
+                const c=Math.cos(cmd.yaw),s=Math.sin(cmd.yaw);
+                cmd.r=(x*c-z*s)*k;cmd.f=(-x*s-z*c)*k;
+                cmd.run=true;cmd.aim=false;
+            }
+        }
         if(p.role===1&&v.players.some(q=>q.down||q.hp<45)||p.role===2&&v.players.some(q=>q.stock<70)||
            p.role===3&&v.gate<85||[0,4,7].includes(p.role)&&aim&&v.alive>45)if(!p.skill)actions.push('skill');
         return cmd;

@@ -1,8 +1,8 @@
 // The worker accepts at most one frame at a time. A slow GPU never queues
 // several frames of old mouse input behind a new simulation state.
-function actorLayer(device,view,lighting,objects){
+function actorLayer(device,view,lighting,objects,meshes){
     const crowd=createBattleDraw(device,view,lighting);
-    const props=createPropsDraw(device,view,objects);
+    const props=createPropsDraw(device,view,objects,meshes);
     return (pass,cam,time,visible,battle)=>{
         if(!battle)return crowd(pass,cam,time,visible);
         return crowd(pass,cam,time,visible,battle)+props(pass,cam,time,visible,battle);
@@ -10,11 +10,14 @@ function actorLayer(device,view,lighting,objects){
 }
 async function run({canvas,world,materials}){
     world.materials=new Uint8Array(materials);
-    const renderer=await createGameRenderer(canvas,world,(...args)=>actorLayer(...args,world.objects)),dust=createDust();
+    const renderer=await createGameRenderer(canvas,world,(...args)=>actorLayer(...args,world.objects,world.meshes)),dust=createDust();
+    const replayCuts=createBreachReplay(world.objects,renderer,null);
     let prev=null,same=0,broken=[],adaptive=false;
     onmessage=async({data:m})=>{
         try{
             const {battle,cam,time,aspect,h,auto}=m;
+            const start=performance.now();
+            replayCuts(battle?.v.cuts);
             const holes=battle?.v.broken||[];
             if(holes.length<broken.length||broken.some((x,i)=>x!==holes[i])){
                 for(const i of broken)renderer.put(i,world.objects[i]);
@@ -22,7 +25,6 @@ async function run({canvas,world,materials}){
             }
             for(const i of holes.slice(broken.length))renderer.hide(i);
             broken=holes;
-            const start=performance.now();
             if(adaptive!==auto){adaptive=auto;renderer.quality(!auto);}
             renderer.resize(aspect,h);
             const still=prev&&['x','y','z','pitch','yaw','fov'].every(k=>prev[k]===cam[k])

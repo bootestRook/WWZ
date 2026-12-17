@@ -47,10 +47,9 @@
     .t-self{clip-path:polygon(50% 0,100% 100%,50% 80%,0 100%)}
     .t-friend{clip-path:polygon(50% 0,100% 100%,50% 80%,0 100%);transform:rotate(60deg)}
     .t-hot{border-radius:50%;transform:scale(.62)}
-    .t-cache{transform:rotate(45deg) scale(.85)}
-    .t-med::before,.t-shop::before{content:"+";color:#09212a;font:900 .92em/1 Arial;text-shadow:none}
-    .t-shop::before{content:"S"}
-    .t-ammo::before{content:"";width:60%;height:62%;background:repeating-linear-gradient(90deg,#061420 0 24%,transparent 24% 40%)}
+    .t-core{transform:rotate(45deg) scale(.91)}
+    .t-core::before{content:"";width:62%;height:62%;border:2px solid var(--t-ink);box-sizing:border-box}
+    .t-shop::before{content:"S";color:#09212a;font:900 .92em/1 Arial;text-shadow:none}
     .t-defence::before{content:"";border:2px solid #061420;width:35%;height:35%}
     footer{border-top:1px solid var(--t-edge);justify-content:center;overflow:auto;scrollbar-width:thin}
     footer b{font:800 1.2em/1 Bahnschrift,Arial;color:#91a9b5}
@@ -79,7 +78,7 @@
         .t-state{margin-left:.35em;padding-left:.45em;border:none;gap:.54em}
         output{min-width:0}
         .t-layers button{padding-inline:.55em;min-width:3.36em}
-        .t-key{display:grid;grid-template-columns:repeat(4,auto);left:.7em;transform:none;bottom:.7em;padding:.82em;gap:.8em 1.2em}
+        .t-key{display:grid;grid-template-columns:repeat(3,auto);left:.7em;transform:none;bottom:.7em;padding:.82em;gap:.8em 1.2em}
         .t-bar{bottom:6.3em}
         footer{display:grid;grid-template-columns:repeat(3,1fr)}
         footer button{padding-inline:0}

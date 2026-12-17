@@ -13,12 +13,13 @@ const file=p=>join(__dirname,'../..',p);
 const map=process.argv.slice(2).find(a=>a.endsWith('.html'))||file('dist/断潮.html');
 const html=readFileSync(map,'utf8');
 const scene=html.match(/<script[^>]*id="scene"[^>]*>([^<]+)<\/script>/)[1];
-const world=JSON.parse(gunzipSync(Buffer.from(scene,'base64'))),{objects}=world;
+const world=JSON.parse(gunzipSync(Buffer.from(scene,'base64')));
 const scripts=readdirSync(file('survival/sim')).filter(f=>f.endsWith('.js'));
-const source=['cpu/motion.js','cpu/rush.js',...scripts.map(f=>'survival/sim/'+f)]
+const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)]
     .map(name=>readFileSync(file(name),'utf8')).join('\n');
-const {createMotion,createTrace,createLanes,createSession}=runInThisContext(
-    '(()=>{'+source+'\nreturn {createMotion,createTrace,createLanes,createSession}})()');
+const {createMotion,createTrace,createLanes,createSession,defenceObjects,CORE}=runInThisContext(
+    '(()=>{'+source+'\nreturn {createMotion,createTrace,createLanes,createSession,defenceObjects,CORE}})()');
+const objects=defenceObjects(world.objects);
 const motion=createMotion(objects),trace=createTrace(objects),lanes=createLanes();
 
 // Force horizontal velocity as in cpu/test_routes.cjs, but run the actual
@@ -50,6 +51,21 @@ test('四防区双向连续通行，地下两侧坡道均能到达闸厅',()=>{
             for(const speed of [4.1,5.15,6.9,9.75]) walk(path,speed,label);
             walk(path.slice().reverse(),9.75,label+' 回程');
         }
+    }
+});
+
+test('供能核心两侧均可绕行，正反面阻挡冲刺和射线',()=>{
+    for(const side of [-1,1]){
+        const x=side*2.45;
+        const path=[[0,0,0],[x,0,2],[x,0,8],[0,0,10]];
+        walk(path,9.75,'绕过核心');
+        walk(path.reverse(),9.75,'绕过核心回程');
+        const p={x:CORE.x,y:0,z:CORE.z-5*side,yaw:0,grounded:true};
+        const hit=trace.pick(p.x,1.66,p.z,0,0,side,10,true);
+        assert.equal(objects[hit.index].id,'PowerCore');
+        assert.ok(Math.abs(hit.distance-(5-CORE.half))<.001);
+        for(let i=0;i<45;i++) motion.step(p,1/60,-side,0,true,false);
+        assert.ok(Math.abs((CORE.z-p.z)*side-CORE.half-.35)<.001);
     }
 });
 
@@ -136,12 +152,13 @@ if(process.argv.includes('--stress')){
     }
 }
 
-// Tick the authoritative horde directly so the gate falling cannot stop a run early.
+// Simulate a defensive ring at the core. Attackers survive contact now, so
+// finish each arrival via normal damage only after it traverses the hall.
 for(const {name,front,seed,points} of cases){
     test('4800 只完整通行 · '+name,t=>{
         const s=createSession(world,{players:[],difficulty:2,surge:true,seed});
         const {v,horde,enemies}=s,flank=(front+1)%4;
-        horde.repopulate([]); // Only lane attackers are expected to cross the gate.
+        horde.repopulate([]); // Only lane attackers are expected to reach the core.
         Object.assign(v,{phase:'wave',front:Math.max(front,0),flank:{index:flank},wave:25,xl:true,quota:4800});
         if(points){
             v.players=points.map(([x,y,z],id)=>({id,x,y,z,hp:100}));
@@ -156,20 +173,31 @@ for(const {name,front,seed,points} of cases){
             horde.tick(1/60);
             for(const e of enemies){
                 routes.add(e.lane);
-                if(e.gate>0) arrivals.add(e.id);
+                const arrived=e.siege && !e.trail && (e.x-CORE.x)**2+(e.z-CORE.z)**2<4**2;
                 if(e.climbing){
                     if(e.climbing.stage===3) over.add(e.id);
                     if(e.climbing.stage===-1) falls.add(e.id);
-                }else if(!points && (e.id+frame)%6) continue;
+                }else if(!arrived && !points && (e.id+frame)%6) continue;
                 maxPush=Math.max(maxPush,probe(e.x,e.y,e.z,e.climbing||e.trail));
                 probes++;
+                if(arrived){
+                    arrivals.add(e.id);
+                    horde.damage(e,e.hp,null);
+                }
             }
         }
         assert.equal(v.sent,4800);
-        assert.equal(enemies.length,0,'120 秒后仍有单位未过闸');
-        assert.equal(arrivals.size,4800);
+        assert.equal(enemies.length,0,'120 秒后仍有单位未抵达核心防线');
+        // A bloat can detonate on a blocker before reaching the ring. Count
+        // only its own death paired with its blast, never a generic explosion.
+        const blasts=new Set(v.events.filter(a=>a.type==='blast' && a.pid===-1 && a.eid!=null).map(a=>a.eid));
+        const deaths=new Set(v.events.filter(a=>a.type==='kill' && a.pid===-1 && a.kind===6).map(a=>a.eid));
+        for(const id of blasts) assert(deaths.has(id) && !arrivals.has(id));
+        assert.equal(arrivals.size+blasts.size,4800);
+        assert.equal(v.kills,4800);
         assert.equal(routes.size,front<0?32:16);
         if(front<=0 || flank===0) assert(over.size && falls.size);
-        t.diagnostic(JSON.stringify({frame,probes,maxPushMm:maxPush*1000,vaulted:over.size,fallen:falls.size}));
+        t.diagnostic(JSON.stringify({frame,probes,maxPushMm:maxPush*1000,vaulted:over.size,fallen:falls.size,
+            arrivals:arrivals.size,detonated:blasts.size}));
     });
 }

@@ -46,7 +46,8 @@ function createMap(world, go, close) {
         for (const object of world.objects) {
             if (object.active === false) continue;
             const { id, mat, mesh } = object;
-            const hull = mesh && object.shapes?.length===1 && object.shapes[0].size
+            const hull = mesh && object.shapes?.[0]?.size
+                && (object.shapes.length===1 || mesh.startsWith("Breach/fall/"))
                 && (mesh.startsWith("Breach/") || mesh.startsWith("Blocks/"));
             const {m, size} = hull ? object.shapes[0] : object;
             if (mesh && !hull) {

@@ -201,6 +201,12 @@ async function createGameRenderer(canvas,world,createActors=createRush){
         let hasGlass=false;
         const tris=mainList.collect((x,y,z,r,f)=>{
             if(!visible(x,y,z,r,f))return false;
+            // Skip distant street clutter below 1/96 of the view height.
+            // Keep the nearby city, buildings, and the tighter zoom view.
+            if(battle && r<8 && !(f&2)){
+                const d2=(x-cam.x)**2+(y-cam.y)**2+(z-cam.z)**2;
+                if(d2>(200+r)**2 && d2*ty*ty>(96*r)**2)return false;
+            }
             if((f&528)===528&&Math.abs(x-cam.x)<90&&Math.abs(z-cam.z)<90)hasGlass=true;
             return true;
         });

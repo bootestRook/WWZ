@@ -19,8 +19,10 @@ const html=real>=0 && process.argv[real+1] && !process.argv[real+1].startsWith('
 // Use the real LAN codec and team selection. A tiny deterministic round lets
 // us test the full lifecycle, including game over, without tuning game balance.
 function fixture(world,options) {
-    const v={phase:'prep',players:options.players,time:0,events:[],seen:{},difficulty:options.difficulty,surge:options.surge};
-    return {v,view:()=>v,enemies:[{id:101,x:1,y:2,z:3,yaw:0,kind:0,hp:50,scale:1}],
+    const v={phase:'prep',players:options.players,time:0,seen:{},difficulty:options.difficulty,surge:options.surge,
+        events:[{id:1,type:'threat',kind:4,x:1,y:2,z:3},{id:2,type:'crash',kind:3,x:7,y:4,z:5}],
+        acid:[{sx:1,sy:2,sz:3,x:4,y:0,z:6,fired:0,land:.6,end:3,r:2.5}]};
+    return {v,view:()=>v,enemies:[{id:101,x:1,y:2,z:3,yaw:0,kind:7,hp:50,scale:1,action:8.5}],
         step(inputs) {
             v.time+=1/60;
             for (const [id,input] of Object.entries(inputs)) {
@@ -105,9 +107,9 @@ test('mixed versions fail on entry without reserving a seat or starting a round'
     host.send('create',{name:'甲'});
     const m=await host.next('room');
     assert.equal(m.protocol,protocol);
-    for(const op of ['create','join','resume']){
+    for(const [op,version] of [['create',undefined],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
         const old=await connect(),closed=once(old.ws,'close');
-        old.send(op,{name:'乙',code:m.room.code,protocol:op==='create'?undefined:op==='join'?0x33535455:0x32535455});
+        old.send(op,{name:'乙',code:m.room.code,protocol:version});
         assert.match((await old.next('error')).text,/版本不一致/);
         assert.equal((await closed)[0],4002);
     }
@@ -179,7 +181,9 @@ test('four humans, host checks, camera/input authority, reconnect, bot handoff, 
     assert.equal(opened[0].v.surge,false);
     assert.equal(opened[0].v.players.length,4);
     assert.deepEqual(opened[0].v,opened[3].v);
-    assert.deepEqual([...opened[1].actors],[101,1,2,3,0,0,50,1,0,0]);
+    assert.deepEqual([...opened[1].actors],[101,1,2,3,0,7,50,1,0,8.5]);
+    assert.deepEqual(opened[1].v.events.map(e=>e.type),['threat','crash']);
+    assert.deepEqual(opened[1].v.acid,[{sx:1,sy:2,sz:3,x:4,y:0,z:6,fired:0,land:.6,end:3,r:2.5}]);
     b.send('input',{seq:1,id:0,x:1000,f:50,actions:['ready','buy:0','buy:0','fake'],jump:true});
     b.send('input',{seq:2,f:2,yaw:.5,actions:['reload']});
     b.send('input',{seq:1,f:-1,actions:['med']});
@@ -271,7 +275,7 @@ if (real>=0 || browser>=0) test('release HTML: four distinct corners and identic
     checkDeployment(v);
     assert.equal(actors.length,v.roaming*10);
     for(let i=0;i<actors.length;i+=10)for(const p of v.players)
-        assert(Math.hypot(actors[i+1]-p.x,actors[i+3]-p.z)>19.98,'unsafe spawn on the wire');
+        assert(Math.abs(actors[i+2]-p.y)>=2 || Math.hypot(actors[i+1]-p.x,actors[i+3]-p.z)>19.98,'unsafe spawn on the wire');
     for(const peer of opening.slice(1))assert.deepEqual(peer,opening[0]);
     console.log('4P deployment',v.players.map(p=>[p.id,Math.round(p.x),Math.round(p.z)]),'roaming',v.roaming);
     for(const player of team)player.send('input',{seq:1,actions:['ready','fire','buy:3'],pitch:-.04,yaw:0});

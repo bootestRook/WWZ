@@ -1,9 +1,50 @@
+// Use the same rotated collision boxes as the controller. A horizontal
+// section keeps overpasses and station roofs out of the ground plan.
+const cityPlans = new WeakMap();
+function cityPlan(world,broken) {
+    const signature=broken.join(','), cached=cityPlans.get(world);
+    if(cached?.signature===signature)return cached.paths;
+    const paths={};
+    const layer=key=>paths[key]??=new Path2D();
+    const skipped=new Set(broken);
+    for(const [index,obj] of world.objects.entries()){
+        if(obj.active===false||skipped.has(index))continue;
+        const {id,mat,mesh}=obj;
+        if(id.startsWith('Pudong/'))continue;
+        if(id==='Streets/Roadways'||id==='Subway/Concourse'||id==='Boulevard/asphalt'){
+            const {i,v}=world.meshes[mesh],path=layer(id==='Subway/Concourse'?'tunnels':'roads');
+            for(let k=0;k<i.length;k+=3){
+                const a=i[k]*3,b=i[k+1]*3,d=i[k+2]*3;
+                path.moveTo(v[a],v[a+2]);path.lineTo(v[b],v[b+2]);path.lineTo(v[d],v[d+2]);path.closePath();
+            }
+        }
+        for(const {m,size} of obj.shapes){
+            if(!size)continue;
+            const [w,h,d]=size;
+            const top=m[10]+h/2, bottom=m[10]-h/2;
+            let key;
+            if(mat==='ground'||mat==='lawn'||mat==='river')key=mat;
+            else if(mat==='under'&&m[10]<0)key='ramp';
+            else if(mat==='ramp'&&m[10]<4)key='upper';
+            else if(bottom< -4.8 && top> -5.6)key='subwall';
+            else if(bottom<1.65 && top>.28)key=mat==='glass'?'glass':h>2.6?'wall':'block';
+            else continue;
+            const b=layer(key),u=m[0]*w/2,v=m[6]*w/2,r=m[2]*d/2,t=m[8]*d/2;
+            const cx=m[9],cz=m[11];
+            b.moveTo(cx-u-r,cz-v-t);b.lineTo(cx+u-r,cz+v-t);
+            b.lineTo(cx+u+r,cz+v+t);b.lineTo(cx-u+r,cz-v+t);b.closePath();
+        }
+    }
+    cityPlans.set(world,{signature,paths});
+    return paths;
+}
+
 // Top-down floor sections and live contacts share world metres. No map action
 // feeds back into movement. North is -Z and all button targets change the view.
 function createTactical(root, world, close) {
     root.hidden = true;
     const colors = {self:'#74f3cf', friend:'#b7d8ff', hot:'#ff7560', alert:'#ffbb55',
-        shop:'#ffe79c', cache:'#fbc376', ammo:'#b6d8ff', med:'#73f5c4', defence:'#a4cbfa'};
+        shop:'#ffe79c', core:'#ffbb55', defence:'#a4cbfa'};
     const areas = [[0,-77],[-68,-8],[67,-24],[0,-51]];
     root.innerHTML = `
       <header><strong><b>07</b>战术地图</strong>
@@ -12,13 +53,13 @@ function createTactical(root, world, close) {
         <button class="t-close" aria-label="关闭战术地图"><kbd>M</kbd> ×</button>
       </header>
       <section>
-        <canvas aria-hidden="true"></canvas><canvas aria-label="防区与队员位置"></canvas>
+        <canvas aria-hidden="true"></canvas><canvas aria-label="核心、防区与队员位置"></canvas>
         <div class="t-north">N</div><div class="t-bar"></div>
         <div class="t-tools">
           <button aria-label="定位自己"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
           <button aria-label="放大">+</button><button aria-label="缩小">−</button>
         </div>
-        <div class="t-key">${[['self','我'],['friend','队友'],['hot','尸群'],['shop','物资站'],['cache','物资'],['med','医疗'],['ammo','弹药'],['defence','工事']]
+        <div class="t-key">${[['self','我'],['friend','队友'],['core','核心'],['hot','尸群'],['shop','物资站'],['defence','工事']]
              .map(([k,label])=>`<span style="--t-color:${colors[k]}"><i class="t-${k}"></i>${label}</span>`).join('')}</div>
       </section>
       <footer><button>全城</button><button>客运站</button>${FRONTS.map((n,i)=>
@@ -30,48 +71,11 @@ function createTactical(root, world, close) {
     const layers=el('.t-layers').children, presets=el('footer').children;
     const [locate,plus,minus]=el('.t-tools').children;
     const clamp=(v,a,b)=>Math.min(b,Math.max(v,a));
-    let width,height,x,z,scale,below,preset,position,state,paths,broken,lanes;
-    let wayfinder,routeOrigin,route;
+    let width,height,x,z,scale,below,preset,position,state,paths,lanes;
+    let wayfinder,routeOrigin,route,legendBounds;
     let baseDirty=true, last=-1000, front=-1, flank=-1, drag,selected;
     const X=wx=>width/2+(wx-x)*scale, Z=wz=>height/2+(wz-z)*scale;
     const minScale=()=>Math.min(width/1030,height/740);
-
-    // Use the same rotated collision boxes as the controller. A horizontal
-    // section keeps overpasses and station roofs out of the ground plan.
-    function plan() {
-        const paths={};
-        const layer=key=>paths[key]??=new Path2D();
-        const skipped=new Set(state.broken);
-        for(const [index,obj] of world.objects.entries()){
-            if(obj.active===false||skipped.has(index))continue;
-            const {id,mat,mesh}=obj;
-            if(id.startsWith('Pudong/'))continue;
-            if(id==='Streets/Roadways'||id==='Subway/Concourse'||id==='Boulevard/asphalt'){
-                const {i,v}=world.meshes[mesh],path=layer(id==='Subway/Concourse'?'tunnels':'roads');
-                for(let k=0;k<i.length;k+=3){
-                    const a=i[k]*3,b=i[k+1]*3,d=i[k+2]*3;
-                    path.moveTo(v[a],v[a+2]);path.lineTo(v[b],v[b+2]);path.lineTo(v[d],v[d+2]);path.closePath();
-                }
-            }
-            for(const {m,size} of obj.shapes){
-                if(!size)continue;
-                const [w,h,d]=size;
-                const top=m[10]+h/2, bottom=m[10]-h/2;
-                let key;
-                if(mat==='ground'||mat==='lawn'||mat==='river')key=mat;
-                else if(mat==='under'&&m[10]<0)key='ramp';
-                else if(mat==='ramp'&&m[10]<4)key='upper';
-                else if(bottom< -4.8 && top> -5.6)key='subwall';
-                else if(bottom<1.65 && top>.28)key=mat==='glass'?'glass':h>2.6?'wall':'block';
-                else continue;
-                const b=layer(key),u=m[0]*w/2,v=m[6]*w/2,r=m[2]*d/2,t=m[8]*d/2;
-                const cx=m[9],cz=m[11];
-                b.moveTo(cx-u-r,cz-v-t);b.lineTo(cx+u-r,cz+v-t);
-                b.lineTo(cx+u+r,cz+v+t);b.lineTo(cx-u+r,cz-v+t);b.closePath();
-            }
-        }
-        return paths;
-    }
 
     function base(){
         baseDirty=false;
@@ -142,12 +146,13 @@ function createTactical(root, world, close) {
         bg.restore();
     }
     const sameLevel=o=>(o.y< -2.5)===below;
-    function approach(){
-        if(below||state.wave!==1||position.y< -2||Math.hypot(position.x,position.z+75)<28)return;
+    function approach(core){
+        if(below||position.y< -2||Math.hypot(position.x-core.x,position.z-core.z)<10)return;
         if(!routeOrigin||Math.hypot(position.x-routeOrigin.x,position.z-routeOrigin.z)>3){
-            wayfinder??=createWayfinder(createTrace(world.objects));
+            wayfinder??=createWayfinder(createTrace(defenceObjects(world.objects)));
             routeOrigin={x:position.x,y:position.y,z:position.z};
-            route=wayfinder(routeOrigin,{x:0,y:0,z:-75},null,true);
+            // End on the open floor in front of the power unit.
+            route=wayfinder(routeOrigin,{x:core.x,y:core.y,z:core.z-5},null,true);
         }
         if(!route)return;
         c.save();
@@ -166,23 +171,25 @@ function createTactical(root, world, close) {
         hud.forEach((s,i)=>{if(status.children[i].textContent!==s)status.children[i].textContent=s;});
         c.clearRect(0,0,width,height);
         const compact=width<650||height<440;
-        const occupied=width<=640?[[126,height-34,124,32]]:[[width/2,height-31,width<860?200:312,30]];
+        const occupied=[legendBounds];
         const radius=compact?7:9;
         const seen=(u,v)=>u>=-10&&v>=-10&&u<=width+10&&v<=height+10;
+        const clear=(u,v,w,h)=>!occupied.some(([a,b,r,s])=>Math.abs(a-u)<w+r&&Math.abs(b-v)<h+s);
         c.font='bold '+(compact?11:13)+'px "Microsoft YaHei UI",sans-serif';
         c.textAlign='center';c.textBaseline='middle';
-        function label(u,v,name,color,offsets,force=false){
+        function label(u,v,name,color,offsets){
             const half=c.measureText(name).width/2+7;
             for(const [dx,dy] of offsets){
                 const tx=u+dx,ty=v+dy;
                 if(tx<half+3||tx>width-half-3||ty<11||ty>height-11)continue;
-                if(!force&&occupied.some(([a,b,w,h])=>Math.abs(a-tx)<half+w&&Math.abs(b-ty)<12+h))continue;
+                if(!clear(tx,ty,half,12))continue;
                 c.fillStyle='#06151feb';c.fillRect(tx-half,ty-10,half*2,21);
                 c.fillStyle=color;c.fillText(name,tx,ty+1);
                 occupied.push([tx,ty,half,11]);return;
             }
         }
-        approach();
+        const core=items.find(o=>o.type==='core');
+        if(core)approach(core);
         for(let i=0;actors&&i<actors.length;i+=10){
             if(!actors[i+6]||(actors[i+2]<-2.5)!==below)continue;
             const u=X(actors[i+1]),v=Z(actors[i+3]);
@@ -191,51 +198,61 @@ function createTactical(root, world, close) {
             const r=actors[i+5]?3:2;
             c.fillRect(u-r,v-r,2*r,2*r);
         }
-        const pins=[];
-        const toolColors={grid:colors.defence,turret:colors.defence,wall:colors.defence,gate:colors.self};
-        for(const o of items){
-            if(!sameLevel(o))continue;
-            let u=X(o.x),v=Z(o.z);
-            if(!seen(u,v))continue;
-            const color=colors[o.type]||toolColors[o.type];
-            // Keep shop and supply symbols readable when the squad stands on them.
-            if(players.some(q=>Math.hypot(X(q.x)-u,Z(q.z)-v)<radius+13)){
-                const dx=(o.x-position.x<0?-1:1)*(radius+16);
-                const dz=(o.z-position.z<0?-1:1)*(radius+8);
-                c.strokeStyle=color;c.lineWidth=1;
-                c.beginPath();c.moveTo(u,v);c.lineTo(u+dx,v+dz);c.stroke();
-                u+=dx;v+=dz;
+        const team=[...players.filter(q=>q.id!==position.id),position];
+        for(const q of team){
+            occupied.push([X(q.x),Z(q.z),13,13]);
+            if(q.mark&&sameLevel(q.mark))occupied.push([X(q.mark.x),Z(q.mark.z),11,11]);
+        }
+        if(core&&!below&&seen(X(core.x),Z(core.z))){
+            // If defenders surround the unit, use a short leader instead of
+            // covering their arrows. Keep its exact location at the line end.
+            const a=X(core.x),b=Z(core.z);
+            const [dx,dy]=[[0,0],[36,0],[-36,0],[0,-36],[0,36],[32,-32],[-32,-32],[32,32],[-32,32],[62,0],[-62,0]]
+                .find(([x,y])=>a+x>12&&a+x<width-12&&b+y>12&&b+y<height-12&&clear(a+x,b+y,14,14))||[0,0];
+            const u=a+dx,v=b+dy;
+            if(dx||dy){
+                c.strokeStyle=colors.core;c.lineWidth=1.5;
+                c.beginPath();c.moveTo(a,b);c.lineTo(u,v);c.stroke();
             }
+            c.save();c.translate(u,v);c.rotate(Math.PI/4);
+            c.fillStyle='#071720';c.fillRect(-10,-10,20,20);
+            c.fillStyle=colors.core;c.fillRect(-8,-8,16,16);
+            c.fillStyle='#071720';c.fillRect(-5,-5,10,10);
+            c.fillStyle=colors.core;c.fillRect(-2,-2,4,4);
+            c.restore();
+            occupied.push([u,v,14,14]);
+            label(u,v,'核心 '+Math.ceil(gate)+'%',gate<=30?colors.hot:colors.core,
+                [[0,30],[0,-30],[62,0],[-62,0],[54,-30],[-54,-30],[54,30],[-54,30]]);
+        }
+        // Only permanent stations and deployed defences appear on the map.
+        // Unopened street supplies are discovered in the 3D view.
+        const pins=[];
+        const toolColors={grid:colors.defence,turret:colors.defence,wall:colors.defence,shop:colors.shop};
+        for(const o of items){
+            const color=toolColors[o.type];
+            if(!color||!sameLevel(o)||scale<1)continue;
+            const u=X(o.x),v=Z(o.z);
+            if(!seen(u,v)||!clear(u,v,radius,radius))continue;
             pins.push([u,v,o]);occupied.push([u,v,radius,radius]);
             c.save();c.translate(u,v);c.scale(radius/9,radius/9);
-            const diamond=o.type==='cache'||o.type==='gate';
-            if(diamond)c.rotate(Math.PI/4);
             c.fillStyle='#071720';c.fillRect(-9,-9,18,18);
             c.fillStyle=color;c.fillRect(-7,-7,14,14);
-            if(diamond)c.rotate(-Math.PI/4);
             c.fillStyle='#0a1c26';
-            if(o.type==='med'){c.fillRect(-5,-1.5,10,3);c.fillRect(-1.5,-5,3,10);}
-            else if(o.type==='ammo'){for(let i=-1;i<=1;i++)c.fillRect(i*3-1,-4,2,8);}
-            else if(o.type==='cache'){c.fillRect(-4,-3,8,6);c.fillStyle=color;c.fillRect(-5,-1,10,1);}
-            else if(o.type==='gate'){c.fillRect(-5,-4,10,7);c.fillStyle=color;c.fillRect(-2,-2,4,6);}
-            else if(o.type==='shop'){c.font='900 13px Arial';c.fillText('S',0,.5);}
+            if(o.type==='shop'){c.font='900 13px Arial';c.fillText('S',0,.5);}
             else {c.fillRect(-4,-4,8,8);c.fillStyle=color;c.fillRect(-2,-2,4,4);}
             c.restore();
         }
-        const allies=players.filter(q=>q.id!==position.id);
         for(const q of players)if(q.mark&&sameLevel(q.mark)){
             const u=X(q.mark.x),v=Z(q.mark.z);
             if(!seen(u,v))continue;
             c.strokeStyle='#ffbd5d';c.lineWidth=3;
             c.beginPath();c.arc(u,v,9,0,Math.PI*2);c.stroke();
-            label(u,v,q.name+' · 标记','#ffbd5d',[[0,-22],[0,22]]);
+            label(u,v,q.name+' · 标记','#ffbd5d',[[0,-25],[0,25],[60,0],[-60,0]]);
         }
-        const team=[...allies,position];
         for(const q of team){
             const u=X(q.x),v=Z(q.z),self=q.id===position.id;
             if(!seen(u,v))continue;
             const color=q.hp<=0?colors.hot:self?colors.self:colors.friend;
-            occupied.push([u,v,13,13]);
             if(!sameLevel(q))c.globalAlpha=.5;
             c.save();c.translate(u,v);c.rotate(-q.yaw);
             if(self){
@@ -260,9 +277,8 @@ function createTactical(root, world, close) {
         if(current){
             const [u,v,o]=current;
             c.strokeStyle='#fff';c.lineWidth=1;c.beginPath();c.arc(u,v,14,0,Math.PI*2);c.stroke();
-            label(u,v,o.name+'  '+Math.round(Math.hypot(position.x-o.x,position.z-o.z))+' m','#fff',[[0,-29],[0,29]],true);
+            label(u,v,o.name,'#fff',[[0,-29],[0,29],[56,0],[-56,0]]);
         }
-        if(!below)label(X(0),Z(1.5),'登船闸门 '+Math.ceil(gate)+'%',colors.self,[[0,29],[0,-30]]);
         for(let i=0;i<areas.length;i++){
             if((i===3)!==below)continue;
             const [a,b]=areas[i],active=i===front||i===flank,px=X(a),pz=Z(b);
@@ -295,6 +311,8 @@ function createTactical(root, world, close) {
     }
     function resize(){
         width=field.clientWidth;height=field.clientHeight;
+        const legend=el('.t-key').getBoundingClientRect(),box=field.getBoundingClientRect();
+        legendBounds=[legend.x-box.x+legend.width/2,legend.y-box.y+legend.height/2,legend.width/2+3,legend.height/2+3];
         const ratio=Math.min(2,devicePixelRatio);
         for(const ctx of [bg,c]){
             ctx.canvas.width=Math.round(width*ratio);ctx.canvas.height=Math.round(height*ratio);
@@ -342,7 +360,10 @@ function createTactical(root, world, close) {
     },{passive:false});
     plus.onclick=()=>magnify(1.45);minus.onclick=()=>magnify(1/1.45);
     locate.onclick=()=>focus(-1);
-    Array.from(presets).forEach((button,i)=>button.onclick=()=>focus(i));
+    Array.from(presets).forEach((button,i)=>button.onclick=()=>{
+        if(i<2)below=false;
+        focus(i);
+    });
     Array.from(layers).forEach((button,i)=>button.onclick=()=>{
         below=!!i;selected=null;preset=null;baseDirty=true;
     });
@@ -357,8 +378,8 @@ function createTactical(root, world, close) {
         if(front!==v.front||flank!==(v.flank?.index??-1)){
             front=v.front;flank=v.flank?.index??-1;baseDirty=true;
         }
-        const signature=v.broken.join(',');
-        if(signature!==broken){broken=signature;paths=plan();baseDirty=true;}
+        const next=cityPlan(world,v.broken);
+        if(next!==paths){paths=next;baseDirty=true;}
         if(baseDirty)base();
         pins=draw(actors);
     }

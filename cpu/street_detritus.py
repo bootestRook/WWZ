@@ -19,6 +19,19 @@ CLAY = ("#985d42", "#71493b", "#814f3f", "#aa7556")
 GLASS = ("#86a497", "#73908c", "#546660", "#657772", "#a6b8ab")
 
 
+class Scatter(dict):
+    """Build-only cuts. The inspection build serializes the original single mesh."""
+    def __init__(self, data):
+        super().__init__(data)
+        self.ends = []
+
+
+def end_piece(mesh, kind, end=None):
+    if not isinstance(mesh.data, Scatter):
+        mesh.data = Scatter(mesh.data)
+    mesh.data.ends.append((kind, len(mesh.data['c']) if end is None else end))
+
+
 def attach(mesh, tubes):
     vertices = list(zip(tubes.v[::3],tubes.v[1::3],tubes.v[2::3]))
     for i,paint in enumerate(tubes.c):
@@ -218,6 +231,7 @@ def bags(rng):
                 lip.append((x+drift*t+radius*cos(a), t*h*rng.uniform(.96,1.04), z+radius*sin(a)))
             loops.append(lip)
         loft(mesh,loops,[paint]*4+["#a8956a",paint])
+        end_piece(mesh, 'trash')
     return mesh
 
 
@@ -271,6 +285,7 @@ def suitcase(rng, upright, shade):
 
 def lost(rng):
     mesh = suitcase(rng,False,rng.choice(("#65767a","#8a4f49","#827450","#898886")))
+    end_piece(mesh, 'trash')
     pipes = Tubes()
     # Sagging fabric duffel, two webbing straps and slack hand loops.
     x,z = .407,.222
@@ -297,6 +312,7 @@ def lost(rng):
     pipes.tube((-.31,.047,.357),(-.24,.047,.357),.049,.049,"#d1c6ad",8)
     pipes.tube((-.21,.047,.357),(-.18,.047,.357),.022,.022,"#668681",6,True)
     attach(mesh,pipes)
+    end_piece(mesh, 'trash')
     return mesh
 
 
@@ -328,6 +344,7 @@ def cartons(rng):
                 sheet = [p(u,y,sign*(.504 if color==TAPE else .509)) for u,y in
                          ((a,b),(a+d,b),(a+d,b+t),(a,b+t))]
                 mesh.face(color,*(sheet if sign<0 else reversed(sheet)))
+        end_piece(mesh, 'trash')
     return mesh
 
 

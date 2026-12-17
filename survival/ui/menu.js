@@ -118,7 +118,7 @@ function createMenu(root, send) {
         const host=!m.room || m.room.host===m.id, lan=m.mode==='lan';
         return `<div class="m-map">
             <div class="m-label m-location">${icon('ship')}上海&nbsp; · &nbsp;北外滩</div>
-            <h1>七号客运站</h1><p>守住登船闸厅，掩护最后一班渡船撤离。</p>
+            <h1>七号客运站</h1><p>守住登船大厅的供能核心，掩护最后一班渡船撤离。</p>
             ${lan&&!m.room?lounge():`${controls(host)}
                 ${action('advance',host?'选择角色':'等待房主选图',!host)}`}
         </div>${m.room?roster(false):''}`;

@@ -7,7 +7,7 @@ from math import pi, sin, cos, sqrt, radians
 from random import Random
 
 from boulevard import Mesh
-from export_world import IDENTITY, compose
+from export_world import IDENTITY, compose, place_boxes, segment_box
 
 
 TAR = '#2c2926'
@@ -25,8 +25,10 @@ def pose(x, y, z, yaw=0, tilt=0):
     return [c*u, -c*v, s, v, u, 0, -s*u, s*v, c, x, y, z]
 
 
-def beam(mesh, color, p, q, width, depth=None):
+def beam(mesh, color, p, q, width, depth=None, *, solid=False):
     """Rectangular extrusion, keeping one axis horizontal."""
+    if solid:
+        mesh.shapes.append(segment_box(p, q, width))
     x, y, z = (b-a for a, b in zip(p, q))
     horizontal = sqrt(x*x + z*z)
     length = sqrt(horizontal**2 + y*y)
@@ -327,6 +329,7 @@ def eaves(rng):
 def post(rng):
     """Delaminated concrete corner, edges exposing vertical ties."""
     m = Mesh()
+    m.shapes.append({'m':pose(-.02,0,.075), 'size':[.7,2.94,.12]})
     for j in range(5):
         x = j*.124-.263
         a,b = rng.uniform(-1.7,-.4),rng.uniform(.6,1.71)
@@ -366,12 +369,12 @@ def gutter(rng):
         a = (x,-.28,-.13)
         b = (x,1.14-sag*sag*1.72,.85*sag)
         c = (x,.53-sag*sag*.92,.51*sag)
-        beam(m,IRON,a,b,.066)
+        beam(m,IRON,a,b,.066,solid=True)
         m.box('#51443b',x,-.23,-.055,.17,.44,.19)
         if i:
-            beam(m,RUST,last[0],b,.083)
+            beam(m,RUST,last[0],b,.083,solid=True)
             if i!=4:
-                beam(m,IRON,last[1],c,.057)
+                beam(m,IRON,last[1],c,.057,solid=True)
         last=b,c
     for i in range(8):
         x = -.6 + .38*i
@@ -386,6 +389,7 @@ def gutter(rng):
 class Quarter:
     def __init__(self,world):
         self.world=world
+        self.colliders={}
         self.rng=Random(7064)
         self.parts={int(o['id'][-4:]):o for o in world['objects']
                     if o['id'].count('/')==1 and o['id'][-4:].isdigit()
@@ -410,11 +414,14 @@ class Quarter:
 
     def register(self,name,mesh):
         self.world['meshes']['Blocks/'+name] = mesh.data
+        if mesh.shapes:
+            self.colliders[name]=mesh.shapes
 
     def put(self,name,x,y,z,yaw=0,tilt=0,anchor=IDENTITY,mat='detail'):
         objs=self.world['objects']
+        m=compose(anchor,pose(x,y,z,yaw,tilt))
         objs.append({'id':'Blocks/'+name+'_'+str(len(objs)), 'mesh':'Blocks/'+name,
-                     'mat':mat,'m':compose(anchor,pose(x,y,z,yaw,tilt)), 'layer':1, 'shapes':[]})
+                     'mat':mat,'m':m, 'layer':1, 'shapes':place_boxes(m,self.colliders.get(name,()))})
 
     def fracture(self):
         # Do not add the framing to the playable ramps. The low beams,
@@ -669,7 +676,7 @@ class Quarter:
         self.put('Pipes',274.,8.,-340.44,90)
         self.put('Post',272.5,5.91,-339.)
         self.put('Post',289.,9.26,-320.42,-90)
-        self.put('Verge',278.,12,-335.97)
+        self.put('Verge',276.,12,-335.97)
         self.put('Remnant',285.,20,-340.48)
 
 
@@ -767,10 +774,10 @@ class Quarter:
             return (x, 4.08 + z*.21 - sag + .16*sin(x) + .36*sin(.44*x), z)
         for x in (-9,-4.5,0,4.5,9):
             tip=line(x,0)
-            m.box('#564934',x,tip[1]/2,0,.17,tip[1],.18)
-            m.box('#5b5a4a',x,.13,0,.4,.31,.37)
+            m.box('#564934',x,tip[1]/2,0,.17,tip[1],.18,solid=True)
+            m.box('#5b5a4a',x,.13,0,.4,.31,.37,solid=True)
             for side in (-1,1):
-                beam(m,RUST,(x,tip[1]-.96,0),line(x,side*1.56),.114)
+                beam(m,RUST,(x,tip[1]-.96,0),line(x,side*1.56),.114,solid=True)
                 beam(m,IRON,tip,line(x,side*1.77),.137)
             for y in (.49,.62):
                 m.box('#a97f3f',x,y,0,.185,.061,.198)
@@ -778,7 +785,7 @@ class Quarter:
             for j in range(8):
                 x=2.25*j-9
                 if z>1 and j==4:
-                    beam(m,'#704833',line(x,z),(x+1.1,.42,z+.44),.11)
+                    beam(m,'#704833',line(x,z),(x+1.1,.42,z+.44),.11,solid=True)
                     continue
                 beam(m,'#695340',line(x,z),line(x+2.25,z),.11,.14)
         for i in range(135):
@@ -807,15 +814,15 @@ class Quarter:
         for i in range(9):
             x=i*2.64
             h=1.42+1.3*abs(sin(i*.41))
-            m.box('#4e453c',x,h/2,0,.114,h,.114)
+            m.box('#4e453c',x,h/2,0,.114,h,.114,solid=True)
             p=(x,h,0)
             if i:
-                beam(m,RUST,prev,p,.11)
+                beam(m,RUST,prev,p,.11,solid=True)
                 cable(m,(prev[0],prev[1]-.26,0),(x,h-.26,0),.51)
                 if i in (1,2,6,7):
                     for k in range(7):
                         a=prev[0]+.38*k
-                        beam(m,'#665545',(a,.022,0),(a-.25,h-.31,.03),.054)
+                        beam(m,'#665545',(a,.022,0),(a-.25,h-.31,.03),.054,solid=True)
             prev=p
         self.register('GardenFence',m)
         self.put('GardenFence',310.33,1.05,-59.51)
@@ -866,7 +873,7 @@ class Quarter:
         self.wall(2669,-90,2.16,2,13)
         self.put('Remnant',53.,8,-194.54)
         self.put('Room',47.,8,-194.54)
-        self.put('Verge',51.,8.,-190.)
+        self.put('Verge',49.,8.,-190.)
         self.put('Post',44.,3.83,-192.46,-90)
         self.put('Post',31.,2.06,-185.)
 

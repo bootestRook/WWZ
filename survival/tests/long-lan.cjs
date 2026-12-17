@@ -23,7 +23,7 @@ function load(html){
         return gunzipSync(Buffer.from(html.slice(begin,end),'base64')).toString('utf8');
     }
     const sim=unpack('sim'),scene=unpack('scene');
-    return {...new Function(sim+'\nreturn {createSession,deployTeam,encodeState,decodeState,createTrace,createLanes,createWayfinder,GUNS};')(),
+    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,encodeState,decodeState,createTrace,createLanes,createWayfinder,GUNS};')(),
         world:JSON.parse(scene),simHash:hash(sim),sceneHash:hash(scene)};
 }
 
@@ -41,7 +41,7 @@ async function run(opt){
     assert(Number.isInteger(waves)&&waves>0);
     const lanes=game.createLanes();
     const peers=roles.map((role,id)=>({
-        id,role,drive:createPilot(lanes,game.createTrace(game.world.objects),id,4,game.createWayfinder),seq:0,queue:[],frames:0
+        id,role,drive:createPilot(lanes,game.createTrace(game.defenceObjects(game.world.objects)),id,4,game.createWayfinder),seq:0,queue:[],frames:0
     }));
     const online=()=>peers.filter(c=>c.ws);
     const wss=new WebSocketServer({host:'127.0.0.1',port:0,path:'/ws',perMessageDeflate:false,maxPayload:2048});

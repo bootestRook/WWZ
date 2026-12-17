@@ -66,10 +66,22 @@ async function run(){
             window.createSession=(...args)=>window.sim=make(...args);
         });
         await shot('intro');await action('solo');
+        await until(()=>document.fullscreenElement===document.documentElement);
+        await key('F8');
+        await until(()=>!document.fullscreenElement);
         if(process.argv.includes('--surge'))await action('surge');
         await shot('map');
         await action('advance');await shot('hero');await action('start');
         await deployment();
+        assert.equal(await page.evaluate(()=>!!document.fullscreenElement),false);
+        await until(()=>Number(document.querySelector('[data-h=fps]').textContent)>0);
+        assert(await page.locator('#combat .rate').isVisible());
+        assert(await page.locator('#combat canvas.radar').isVisible());
+        assert.equal(await page.locator('#combat .pin:visible').count(),0);
+        assert.equal(await page.evaluate(()=>sim.v.items.filter(o=>o.type==='core').length),1);
+        await key('p');await page.waitForSelector('.telemetry:visible');
+        assert(await page.locator('#combat .rate').isVisible());
+        await key('p');await page.waitForSelector('.telemetry',{state:'hidden'});
         if(process.argv.includes('--surge'))assert.equal(await page.evaluate(()=>sim.v.quota),1000);
         assert.equal(await page.evaluate(()=>!!document.pointerLockElement),true);
         await key('f');await until(()=>sim.v.players[0].mark);
@@ -129,6 +141,25 @@ async function run(){
         await page.waitForSelector('#overlay[data-panel=over]:visible');
         await shot('end');await button('#overlay','again');
         await deployment();
+        // Exercise the same physical button through purchase, both upgrades
+        // and the disabled state. Restore the starting weapon for stress runs.
+        await page.evaluate(()=>{
+            Object.assign(sim.v.players[0],{x:-1.8,y:.04,z:-75,vx:0,vy:0,vz:0,cash:470});
+        });
+        await until(()=>sim.v.players[0].shop);
+        await key('b');
+        const scatter=page.locator('button[data-buy="8"]');
+        for(const [name,cash] of [['Ⅰ',385],['Ⅱ',270],['Ⅲ',75]]){
+            await scatter.click();
+            await page.waitForFunction(([name,cash])=>sim.v.players[0].cash===cash&&
+                document.querySelector('[data-h=gun]').textContent==='碎浪 · 散射 '+name,[name,cash]);
+            await shot('scatter'+name);
+        }
+        assert(await scatter.isDisabled());
+        assert((await scatter.innerText()).includes('满级'));
+        await page.locator('button[data-buy="6"]').click();
+        await until(()=>sim.v.players[0].gun===0&&sim.v.players[0].cash===0);
+        await key('b');
         if(stress){
             for(const n of [4000,8000]){
                 await page.evaluate(({n,wide})=>{

@@ -219,7 +219,7 @@ fn contactLight(px:vec2i,p:vec3f,n:vec3f,d:f32)->f32 {
         n=basis(o)*normalize(albedo*2.-1.);
         albedo=unpack4x8unorm(u32(select(face.w,o.y.w,o.y.w>0.))).rgb;
     }
-    let color=surface(p,q,n,ln,albedo,base.size.xyz,base.center.xyz,flags,dir,d,sunlight(p,n),impact);
+    let color=surface(p,q,n,ln,albedo,base.size.xyz,base.center,flags,dir,d,sunlight(p,n),impact);
     var ao=1.;
     let mat=(flags>>10u)&15u;
     if(mat!=9u && mat!=5u){ao=contactLight(px,rel,n,d);}

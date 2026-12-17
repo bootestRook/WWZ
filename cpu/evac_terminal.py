@@ -420,7 +420,7 @@ def dress_terminal(world):
         for n in range(6):
             box(x,6.54-1.2*n,522+n*3.4,.11,1.12,.11,IRON,solid=True)
         for h,col in ((3.07,RAIL),(3.62,IRON),(4.1,OCHRE)):
-            box(x,h,530.5,.125,.13,18.03,col,pitch=incline)
+            box(x,h,530.5,.125,.13,18.03,col,pitch=incline,solid=h>3.1)
         box(x+(.22 if x<480 else -.22),3.02,530.5,.17,.027,17.9,OCHRE,"marking",pitch=incline)
     for j in range(24):
         box(480,5.895-j*.25,522.34+j*17/24,7.18,.021,.051,IRON,"metal",pitch=incline)
@@ -593,7 +593,7 @@ def dress_terminal(world):
         for n in range(8):
             box(x,10.48-n*4/7,476+n*2,.138,1.03,.138,IRON,solid=True)
         for y,color in ((8.35,IRON),(8.95,OCHRE)):
-            box(x,y,483,.14,.12,14.56,color,pitch=atan2(4,14)*360/tau)
+            box(x,y,483,.14,.12,14.56,color,pitch=atan2(4,14)*360/tau,solid=True)
     scatter(("scree",484.5,474.15,30),("lost",481.51,473.01,48),
             ("trolley",476.23,471.43,79),("scree",476.04,473.02,59),
             ("cartons",474.44,474.28,83),("papers",482.69,472.09,112),y=10.01)

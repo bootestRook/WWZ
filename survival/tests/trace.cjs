@@ -32,6 +32,21 @@ test('thin panels, open net, inactive props, independent match removals', () => 
     assert.deepEqual(objects,original);
 });
 
+test('walking checks thin bars across cell boundaries without enlarging ordinary rays', () => {
+    const t=createTrace([
+        {shapes:[box(8.08,.72,0,[.06,.06,2])]},
+        {shapes:[box(7.8,.07,0,[2,.14,.12]),box(7.8,1.94,0,[2,.12,.12])]},
+        {shapes:[box(2,1,2.7,[.1,2,.1])]}
+    ]);
+    const a={x:7.8,y:0,z:-3}, b={...a,z:3};
+    assert(t.crossesBar(a,b) && t.crossesBar(b,a));
+    assert.equal(t.pick(7.8,.72,-3,0,0,1,6),null);
+    close(t.shot(8.08,.72,-3,0,0,1,6),2);
+    t.remove(0);
+    assert(!t.crossesBar(a,b),'step and overhead clearance');
+    assert(!t.crossesBar({x:0,y:0,z:0},{x:4,y:0,z:4}),'round a post diagonally');
+});
+
 test('both triangle windings, edge, parallel, vertical, inside and cell boundary', () => {
     const t = createTrace([{shapes:[{tri:[0,0,0,0,0,0,0,0,0, -3,3,1, 2,3,1, 2,3,4]}]}]);
     close(t(1,9,2,0,-1,0,60), 6);

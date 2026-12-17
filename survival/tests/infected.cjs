@@ -10,11 +10,12 @@ const source=['cpu/scene.js','cpu/infected.js','cpu/rush.js','survival/render/cr
     .map(name=>readFileSync(join(__dirname,'../..',name),'utf8')).join('\n');
 const build=runInThisContext('(createInfectedBatch=>{'+source+
     '\nreturn {createBattleDraw}})');
+const frameCounts=[32,32,32,34,34,41,34,32,34,32,32];
 
 test('六种命中有独立反应，衣物血迹跟随角色，正反向倒地和重开不串状态',()=>{
     let packet;
     const draw=build(()=>{
-        const models=Array.from({length:32},()=>({stride:1,bin:new Float32Array(16),fill:0}));
+        const models=Array.from({length:frameCounts.length*4},()=>({stride:1,bin:new Float32Array(16),fill:0}));
         return {models,submit(){
             const active=models.filter(m=>m.fill);
             assert.equal(active.length,1);
@@ -62,7 +63,54 @@ function validMesh(mesh){
     assert.ok(mesh.c.every(c=>/^#[a-fA-F0-9]{6}$/.test(c)));
 }
 
-test('the 8 skins retain one indexed topology over all 29 poses',()=>{
+test('攀爬仅看动作阶段。远近模型和死亡首帧延续同一姿势，盾随耐久破裂',()=>{
+    let skin,pose;
+    const draw=build(()=>{
+        const models=Array.from({length:frameCounts.length*4},()=>({stride:1,bin:new Float32Array(16),fill:0}));
+        return {models,submit(){
+            const i=models.findIndex(m=>m.fill);
+            skin=i>>2;
+            pose=models[i].bin.slice(8,15);
+            models[i].fill=0;
+            assert(pose.every(Number.isFinite));
+            for(const f of pose.slice(0,4))assert(f>=0&&f<frameCounts[skin]);
+            for(const f of pose.slice(4))assert(f>=0&&f<=1);
+        }};
+    }).createBattleDraw();
+    const v={phase:'prep',time:0,events:[],infectedHp:[50,100,90,240,130,95,90,200]};
+    function frame(kind,action,z=-5,hp=v.infectedHp[kind],fence=false){
+        const actors=[kind+1,0,fence?2:0,fence?-91.6:0,0,kind,hp,1,0,action];
+        v.time+=1/60;
+        draw(null,{x:0,y:1.66,z},v.time,()=>true,{v,actors});
+        return pose;
+    }
+    // Standing on a balcony and at the old north fence no longer invents a climb.
+    frame(0,0);
+    assert.equal(frame(0,0,-90,50,true)[2],16);
+    assert.equal(frame(0,1)[5],0);
+    assert.equal(frame(0,1.5)[5],1);
+    const kinds=[0,0,0,1,2,3,4,0,0];
+    for(let action=1;action<=8;action++){
+        for(let i=0;i<16;i++){
+            const code=action+i/16;
+            const near=frame(kinds[action],code);
+            assert.deepEqual(frame(kinds[action],code,-150),near);
+            assert.equal(near[6],1);
+        }
+    }
+    assert.equal(frame(6,3.7)[3],33);
+    frame(7,0,-5,111);
+    assert.equal(skin,9);
+    frame(7,0,-5,110);
+    assert.equal(skin,10);
+    const leap=frame(2,4.6);
+    v.events.push({type:'kill',id:1,t:v.time,eid:3,x:0,y:0,z:0,yaw:0,scale:1,kind:2});
+    draw(null,{x:0,y:1.66,z:-5},v.time,()=>true,{v,actors:[]});
+    assert.deepEqual(pose.slice(0,2),leap.slice(2,4));
+    assert(Math.abs(pose[4]-leap[5])<.001);
+});
+
+test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏低时鞋底贴地',()=>{
     // Use the same bundle scope as the production worker. Consume one skin
     // at a time to avoid retaining hundreds of full-resolution JS arrays.
     let skins=0;
@@ -75,12 +123,12 @@ test('the 8 skins retain one indexed topology over all 29 poses',()=>{
             for(let i=rig.head.start;i<rig.head.end;i++)assert.ok(base.faceUV[i]>0);
             const first=frames[0];
             validMesh(first);
-            assert.equal(frames.length,29);
+            assert.equal(frames.length,frameCounts[skins-1]);
             for(const [index,pose] of frames.entries()){
                 assert.equal(pose.v.length,first.v.length);
                 assert.ok(pose.v.every(Number.isFinite));
                 assert.deepEqual(pose.i,first.i);
-                if(index===16||index>=21){
+                if(index===16||index>=21&&index<=32||index===33&&skins!==5&&skins!==6){
                     let floor=Infinity;
                     for(let i=1;i<pose.v.length;i+=3)floor=Math.min(floor,pose.v[i]);
                     assert.ok(Math.abs(floor)<.0001,'floor contact at pose '+index);
@@ -89,7 +137,17 @@ test('the 8 skins retain one indexed topology over all 29 poses',()=>{
             for(const [,boot,arm] of rig.pairs){
                 const sole=f=>frames[f].v.slice(3*boot.start,3*arm.start);
                 assert.deepEqual(sole(16),sole(17));
+                assert.ok(Math.abs(sole(29)[1])<.001);
             }
+            const height=(f,part,row)=>frames[f].v[3*(part.start+row*part.n)+1];
+            const head=f=>height(f,rig.head,8);
+            assert(head(31)<head(16)-.32);
+            for(const [side,[,,arm]] of rig.pairs.entries())
+                assert(height(18+side,arm,16)>height(19-side,arm,16)+.25);
+            if(skins===4||skins===9)assert(head(33)>head(32)+.19);
+            if(skins===5)assert(head(32)<head(16)-.39);
+            if(skins===6)assert(Math.abs(height(33,rig.pairs[0][1],0)-height(37,rig.pairs[0][1],0))>.08);
+            if(skins===7)assert(head(32)>head(33)+.17);
             if(skins>3){
                 validMesh({...first.decorLod,v:first.v});
                 assert.ok(first.decorLod.c.length<first.c.length-base.c.length);
@@ -98,7 +156,7 @@ test('the 8 skins retain one indexed topology over all 29 poses',()=>{
         return {models:[]};
     }
     build(inspect).createBattleDraw();
-    assert.equal(skins,8);
+    assert.equal(skins,frameCounts.length);
 });
 
 test('all four LODs reference the correct frame, material and instance buffers',()=>{
@@ -119,7 +177,7 @@ test('all four LODs reference the correct frame, material and instance buffers',
     const [vertices,indices]=buffers;
     const counts=[0,0,0];
     for(const {model} of kit.runners())counts[model]++;
-    assert.equal(models.length,8*4);
+    assert.equal(models.length,frameCounts.length*4);
     let start=0;
     for(const [index,m] of models.entries()){
         const style=Math.floor(index/4);
@@ -131,6 +189,7 @@ test('all four LODs reference the correct frame, material and instance buffers',
             assert.ok(poseIndex>=start&&poseIndex<start+m.stride);
             assert.ok((vertices[3*j+1]>>>29)<=6);
         }
-        if(index%4===3)start+=m.stride*29;
+        if(index%4===3)start+=m.stride*frameCounts[style];
     }
+    assert(start*16<64*1024*1024);
 });

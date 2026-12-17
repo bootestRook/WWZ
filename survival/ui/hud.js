@@ -1,14 +1,114 @@
-function createHUD(root){
+function createRadar(canvas,world){
+    // Rasterise each floor once. The radar uses the big map's street plan
+    // without its breakable glass, search sites or wave overlays.
+    const scale=1.5,ink='#061722',turn=Math.PI*2;
+    function floor(below){
+        const map=document.createElement('canvas');
+        // World bounds plus a narrow margin. X spans ±512 m, Z spans -576 to 160.
+        map.width=1024*scale;map.height=736*scale;
+        const g=map.getContext('2d'),paths=cityPlan(world,[]);
+        g.scale(scale,scale);g.translate(512,576);
+        function draw(key,fill,line){
+            if(!paths[key])return;
+            g.fillStyle=fill;g.fill(paths[key]);
+            if(line){g.strokeStyle=line;g.lineWidth=.6;g.stroke(paths[key]);}
+        }
+        if(below){
+            draw('tunnels','#27505a');draw('subwall','#233643','#7299a0');
+        }else{
+            draw('river','#163c50');draw('ground','#172e39');draw('roads','#38505e');
+            draw('lawn','#23413e');draw('upper','#48646c');
+            draw('block','#293f4b');draw('wall','#415e6b','#7895a1');
+        }
+        draw('ramp','#295958','#67a197');
+        return map;
+    }
+    const surface=floor(false),tunnels=floor(true);
+    const c=canvas.getContext('2d',{alpha:false});
+    c.setTransform(2,0,0,2,180,180);
+    c.lineJoin='round';
+    function disk(r,color){
+        c.beginPath();c.arc(0,0,r,0,turn);
+        c.fillStyle=color;c.fill();
+    }
+    function arrow(yaw,self,color,down){
+        disk(10,ink);disk(8.5,color);disk(6.5,ink);
+        c.fillStyle=color;
+        if(down){
+            c.fillRect(-5,-1.6,10,3.2);c.fillRect(-1.6,-5,3.2,10);
+        }else{
+            c.rotate(yaw);
+            if(self)c.scale(1.26,1.26);
+            c.beginPath();c.moveTo(0,-6);c.lineTo(5,4.5);c.lineTo(0,2.5);c.lineTo(-5,4.5);c.fill();
+        }
+    }
+    const beam=c.createLinearGradient(0,0,0,-69);
+    beam.addColorStop(0,'#72ffe47a');beam.addColorStop(1,'#72ffe400');
+    let last=-Infinity;
+    return (v,p)=>{
+        const now=performance.now();
+        if(now-last<30)return;
+        last=now;
+        const layer=p.y< -2.5?tunnels:surface;
+        c.fillStyle=ink;c.fillRect(-90,-90,180,180);
+        c.save();c.rotate(p.yaw);
+        c.drawImage(layer,(512+p.x)*scale-90,(576+p.z)*scale-90,180,180,-90,-90,180,180);
+        c.strokeStyle='#b3d9eb6b';c.lineWidth=1.2;
+        c.beginPath();c.arc(0,0,87,0,turn);c.stroke();
+        for(let i=0;i<24;i++){
+            c.fillStyle=i%6?'#bfd8e579':'#faffef';
+            if(i)c.fillRect(-1,-87,2,i%6?3:6);
+            c.rotate(turn/24);
+        }
+        c.restore();
+        c.fillStyle=beam;c.beginPath();c.moveTo(0,0);c.lineTo(-46,-69);c.lineTo(46,-69);c.fill();
+        const northX=Math.sin(p.yaw),northY=-Math.cos(p.yaw);
+        c.save();c.translate(northX*81,northY*81);
+        disk(7,ink);c.font='bold 11px Arial';c.textAlign='center';c.fillStyle='#fbfbef';c.fillText('N',0,4);
+        c.restore();
+        const taken=[];
+        function mark(o,core){
+            const x=o.x-p.x,z=o.z-p.z,d=Math.hypot(x,z)*scale;
+            const r=Math.min(65,Math.max(23,d)),angle=Math.atan2(x,-z)+p.yaw;
+            // Separate icons sharing a bearing at the rim or near the player.
+            let u,w;
+            for(const n of [0,1,-1,2,-2,3,-3]){
+                const a=angle+n*22/r;
+                u=r*Math.sin(a);w=-r*Math.cos(a);
+                if(!taken.some(([a,b])=>(u-a)**2+(w-b)**2<20**2))break;
+            }
+            taken.push([u,w]);
+            c.save();c.translate(u,w);
+            const color=core?(v.time-v.coreHit<1||v.gate<=30?'#ff7560':'#ffbb55'):o.down?'#ff7560':'#b7d8ff';
+            if(d>65&&u*northX+w*northY<64){
+                c.save();c.rotate(Math.atan2(u,-w));c.fillStyle=color;
+                c.beginPath();c.moveTo(0,-20);c.lineTo(5,-15);c.lineTo(-5,-15);c.fill();
+                c.restore();
+            }
+            if(core){
+                c.rotate(Math.PI/4);
+                c.fillStyle=ink;c.fillRect(-10,-10,20,20);
+                c.fillStyle=color;c.fillRect(-8,-8,16,16);
+                c.fillStyle=ink;c.fillRect(-5,-5,10,10);
+                c.fillStyle=color;c.fillRect(-2.5,-2.5,5,5);
+            }else arrow(p.yaw-o.yaw,false,color,o.down);
+            c.restore();
+        }
+        const core=v.items.find(o=>o.type==='core');
+        if(core)mark(core,true);
+        for(const mate of v.players)if(mate.id!==p.id&&(mate.hp>0||mate.down))mark(mate,false);
+        c.save();c.scale(1.23,1.23);arrow(0,true,'#74f3cf',false);c.restore();
+    };
+}
+
+function createHUD(root,world){
     // Icons share a 24-unit stencil. Names and event text only enter text nodes.
     const paths={
-        gate:'M3 21V4h18v17M7 21V8h10v13M8 12h8M8 16h8',
+        core:'M12 1 23 12 12 23 1 12zM12 8 16 12 12 16 8 12z',
         cash:'M3 7h18v13H3zM8 7V4h8v3M3 12h6v2h6v-2h6',
         charge:'M14 2 4 14h7l-1 8 10-12h-7z',
         med:'M9 3h6v6h6v6h-6v6H9v-6H3V9h6z',
         kill:'M4 11a8 8 0 1 1 16 0v4l-4 2v4H8v-4l-4-2zM8 11l2 1m4 0 2-1m-4 7v3',
-        cache:'M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10M7 5l10 4v4',
-        shop:'M4 10v11h16V10M2 10l3-7h14l3 7-2 2h-4l-2-2-2 2-2-2-2 2H4zM9 21v-5h6v5',
-        focus:'M12 1 23 12 12 23 1 12zM8 14l4-5 4 5',
         goal:'M4 21V3l8 2 8-2v11l-8 2-8-2',
         marker:'M4 6l8 5 8-5M4 13l8 5 8-5'
     };
@@ -27,12 +127,13 @@ function createHUD(root){
                 <div class="zone"><b>${field('front')}</b>${field('phase')}</div>
                 <div class="timer">${field('timer')}${field('caption')}</div>
             </div>
-            <div class="gate">${icon('gate')}闸门${bar('gatehp')}${field('gate')}${icon('charge')}${field('bank')}</div>
+            <div class="gate">${icon('core')}核心${bar('gatehp')}${field('gate')}${icon('charge')}${field('bank')}</div>
             <div class="order" data-h="order">${icon('goal')}${field('task')}${field('score')}${field('reward')}</div>
             <div class="ready" data-h="rally"><kbd>T</kbd>提前开波</div>
         </div>
-        <div class="heading"><div class="ticks" data-h="ticks">${ticks}</div><b data-h="bearing"></b><i data-h="threat"></i></div>
-        <div class="marks">${'<div class="pin" hidden><b></b><span></span><i></i></div>'.repeat(12)}</div>
+        <div class="heading"><div class="ticks" data-h="ticks">${ticks}</div><b data-h="bearing"></b></div>
+        <canvas class="radar" data-h="radar" aria-label="小地图，显示自己、核心与队友" width="360" height="360"></canvas>
+        <div class="marks">${'<div class="pin" hidden><b></b><span></span><i></i></div>'.repeat(7)}</div>
         <div class="team">${`<div class="mate" hidden>${badge}<div><b></b><i class="gauge"><i></i></i></div><span></span></div>`.repeat(3)}</div>
         <div class="loadout">
             <div class="identity"><b data-h="role"></b><span data-h="who"></span>${icon('kill')}${field('kills')}</div>
@@ -61,6 +162,7 @@ function createHUD(root){
         </div>
         <div class="rescue" data-h="rescue">${icon('med')}${field('state')}</div>
         <div class="dispatch" data-h="dispatch" aria-live="polite"></div>
+        <div class="rate">${field('fps')} FPS</div>
         <div class="telemetry" data-h="stats"></div>`;
     const ui=Object.fromEntries(Array.from(root.querySelectorAll('[data-h]'),el=>[el.dataset.h,el]));
     const mates=Array.from(root.querySelectorAll('.mate'),el=>({el,name:el.querySelector('b'),bar:el.querySelector('i i'),status:el.querySelector('span'),badge:el.querySelector('path')}));
@@ -78,7 +180,7 @@ function createHUD(root){
     function roleIcon(el,n){
         if(el.getAttribute('d')!==ROLE_MARKS[n])el.setAttribute('d',ROLE_MARKS[n]);
     }
-    const myBadge=ui.skill.querySelector('path');
+    const myBadge=ui.skill.querySelector('path'),radar=createRadar(ui.radar,world);
     const touch=matchMedia('(pointer:coarse)');
     const labels=Array.from(ui.ticks.querySelectorAll('span'));
     function updateStatus(v,p,ads){
@@ -87,6 +189,7 @@ function createHUD(root){
         root.classList.toggle('h-xl',!!v.xl);
         root.classList.toggle('h-urgent',prep&&sec<=10);
         root.classList.toggle('h-gate',v.gate<=30);
+        root.classList.toggle('h-impact',v.time-v.coreHit<1);
         root.classList.toggle('h-low',p.hp<=30);
         root.classList.toggle('h-empty',p.ammo<=gun.mag*.2);
         text(ui.wave,pad(v.wave));
@@ -134,7 +237,7 @@ function createHUD(root){
         gauge(ui.cool,1-p.skill/role.cool);
         text(ui.med,p.med);
         text(ui.cash,p.cash);
-        text(ui.gun,gun.name);
+        text(ui.gun,gunName(p,p.gun));
         text(ui.slot,p.gun===5?'2':'1');
         text(ui.ammo,pad(p.ammo));
         text(ui.stock,p.stock);
@@ -157,7 +260,7 @@ function createHUD(root){
             gauge(ui.using,p.progress);
         }
     }
-    // Project a small fixed set of landmarks with the same axes as streetView.
+    // Only deliberate squad pings and requests for help go over the world.
     function directions(v,p,ads,stats){
         const {fov,actors}=stats;
         const w=innerWidth,h=innerHeight,F=h/(2*Math.tan(fov/2));
@@ -188,21 +291,15 @@ function createHUD(root){
         const portrait=touch.matches&&w<=520;
         const maxX=w/2-(landscape?Math.min(248,w*.31):58);
         const maxY=h/2-Math.min(h*.34,portrait?222:landscape?134:75);
-        function mark(target,key,label,height,important=false){
+        function mark(target,key,label,height){
             const x=target.x-p.x,y=target.y-p.y,z=target.z-p.z;
             const dist=Math.hypot(x,y,z),dy=y+height-(p.hp>0?1.66:1);
             const side=ca*x-sa*z,fw=-sa*x-ca*z,depth=fw*cp+dy*sp;
             const a=Math.atan2(side,fw);
-            if(key==='focus'){
-                ui.threat.style.left='calc(50% + '+Math.max(-39,Math.min(39,a*200/Math.PI)).toFixed(1)+'%)';
-                show(ui.threat,dist>6);
-                if(dist<6||ads>.6)return;
-            }else if(!important&&ads>.6)return;
             let u=F*side/depth,t=F*(fw*sp-dy*cp)/depth;
-            const corner=u<-w*.5+255&&(t<-h*.5+165||t>h*.5-215)||u>w*.5-180&&t>h*.5-182;
+            const corner=u<-w*.5+255&&(t<-h*.5+165||t>h*.5-215)||u>w*.5-206&&(t>h*.5-182||t<-h*.5+252);
             const edge=depth<.1||Math.abs(u)>maxX||Math.abs(t)>maxY||corner;
             if(edge){
-                if(!important)return;
                 u=maxX*Math.sin(a);
                 t=-Math.min(maxY,h*.29)*Math.cos(a);
             }
@@ -214,7 +311,6 @@ function createHUD(root){
                 return true;
             };
             if(!free(t)){
-                if(!important)return;
                 if(free(t-43))t-=43;
                 else if(free(t+43))t+=43;
                 else return;
@@ -231,26 +327,9 @@ function createHUD(root){
             if(edge)pin.arrow.style.transform='rotate('+a+'rad)';
             text(pin.title,label+(label?' ':'')+Math.round(dist)+'m');
         }
-        for(const mate of v.players)if(mate.id!==p.id&&mate.down>0)mark(mate,'med',mate.name,1.5,true);
-        mark(v.focus,'focus',FRONTS[v.front],2.7,true);
-        if(v.flank&&ads<.55&&Math.hypot(v.flank.x-p.x,v.flank.z-p.z)>8)
-            mark(v.flank,'goal','侧翼·'+FRONTS[v.flank.index],2.7,true);
+        for(const mate of v.players)if(mate.id!==p.id&&mate.down>0)mark(mate,'med',mate.name,1.5);
         for(const mate of v.players)if(mate.mark&&ads<.55)
-            mark(mate.mark,'goal',mate.id===p.id?'标记':mate.name,.23,true);
-        for(const mate of v.players)if(mate.id!==p.id&&mate.hp>0)mark(mate,'marker',mate.name,2.25);
-        let shop,loot,gate,storeDist=Infinity,lootDist=v.phase==='prep'?44:12;
-        for(const item of v.items){
-            if(item.type==='gate'){gate=item;continue;}
-            const x=item.x-p.x,z=item.z-p.z;
-            if(-sa*x-ca*z<0)continue;
-            const d=Math.hypot(x,item.y-p.y,z);
-            if(item.type==='shop'){
-                if(d<storeDist){shop=item;storeDist=d;}
-            }else if(d<lootDist&&(item.type==='cache'||item.type==='med'||item.type==='ammo')){loot=item;lootDist=d;}
-        }
-        if(gate&&v.gate<75&&Math.hypot(gate.x-p.x,gate.z-p.z)>6)mark(gate,'gate','闸门',2.8,v.gate<=30);
-        if(shop&&!p.shop&&(v.phase==='prep'||storeDist<22))mark(shop,'shop','补给',1.9);
-        if(loot&&lootDist>2&&!p.interact)mark(loot,'cache',lootDist<12?loot.name:'',1.25);
+            mark(mate.mark,'goal',mate.id===p.id?'标记':mate.name,.23);
         while(used<pins.length)show(pins[used++].el,false);
     }
     // Arm length in px, duration in seconds and initial outward travel.
@@ -264,7 +343,7 @@ function createHUD(root){
     function strike(e,now){
         // Only the resolved contacts belong to this shot. The same tick can
         // also contain kills from a pulse, drone or other equipment.
-        let rank=0,count=0;
+        let rank=e.splashKill ? 2 : 0,count=0;
         if(e.impacts)for(let i=4;i<e.impacts.length;i+=5){
             const flags=e.impacts[i];
             rank=Math.max(rank,flags&3);
@@ -296,7 +375,7 @@ function createHUD(root){
                 chain=now<chainUntil?chain+1:1;
                 chainUntil=now+1.7;
                 text(ui.streak,(e.head?'精准击杀':e.kind?SPECIAL[e.kind]:'击杀')+(chain>1?' ×'+chain:''));
-            }else if((e.type==='shot'&&e.impacts?.length)||(e.type==='melee'&&e.hit)){
+            }else if((e.type==='shot'&&(e.impacts?.length||e.splash))||(e.type==='melee'&&e.hit)){
                 strike(e,now);
             }
         }
@@ -320,11 +399,13 @@ function createHUD(root){
     }
     return function draw(v,p,events,ads,dt,stats){
         updateStatus(v,p,ads);
+        radar(v,p);
         directions(v,p,ads,stats);
         feedback(v,p,events,ads);
+        text(ui.fps,stats.fps||'–');
         show(ui.stats,stats.show);
         if(stats.show){
-            text(ui.stats,Math.round(stats.fps)+' FPS   '+Number(stats.ms).toFixed(1)+' ms\n'+stats.w+' × '+stats.h+
+            text(ui.stats,'渲染  '+Number(stats.ms).toFixed(1)+' ms\n'+stats.w+' × '+stats.h+
                 '\n帧间隔 P95  '+Number(stats.p95||0).toFixed(1)+' ms'+
                 '\n在场 '+(v.alive+v.roaming)+'   视锥内 '+stats.visible+(stats.lan?'\n延迟 '+Math.round(stats.ping)+' ms':''));
         }

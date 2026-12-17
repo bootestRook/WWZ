@@ -70,7 +70,7 @@ function createPanels(root,send) {
         };
         return header('物资站',position()+`<div class="p-balance">${icon('cash')}${live('cash')}</div>`)+`
             <div class="p-shop">
-                <div><h3>补给与布防<small>闸门 ${live('gate')}　医疗包 ${live('med')}</small></h3>
+                <div><h3>补给与布防<small>核心 ${live('gate')}　医疗包 ${live('med')}</small></h3>
                     ${[0,1,2,3,4,5].map(offer).join('')}</div>
                 <div><h3>武器与储备<small>应急蓄能 ${live('bank')}</small></h3>
                     ${[6,7,8,9,10,11].map(offer).join('')}</div>
@@ -130,15 +130,28 @@ function createPanels(root,send) {
         }
         if(performance.now()>=until)setText('feedback','布防位置　'+FRONTS[v.front]);
         for(const button of offers){
-            const i=+button.dataset.buy,offer=SHOP[i];
+            const i=+button.dataset.buy;
+            const gun=i-6,weapon=gun>=0&&gun<SIDEARM;
+            const equipped=weapon&&p.primary===gun;
+            const upgrade=equipped ? GUNS[gun].upgrades[p.upgrades[gun]] : undefined;
+            const id=upgrade??i,offer=SHOP[id];
+            if(weapon){
+                const name=upgrade===undefined ? gunName(p,gun) : offer.name;
+                const title=button.querySelector('strong'),label=button.querySelector('small');
+                if(title.textContent!==name)title.textContent=name;
+                if(label.textContent!==offer.desc)label.textContent=offer.desc;
+            }
             if(i===0){
                 const label=button.querySelector('small');
                 const desc=v.phase==='wave'?'交战中仅补充主副武器备弹':offer.desc;
                 if(label.textContent!==desc)label.textContent=desc;
             }
             const disabled=i===1 && p.med>=3?'已满':i===2 && v.gate>=100?'完好':
-                i>=6 && i<=10 && p.primary===i-6?'已装备':i===11 && v.bank>=100?'已满':'';
-            if(button.disabled!==!!disabled){
+                i===2 && coreUnderAttack(v)?'受袭':
+                equipped && upgrade===undefined?'满级':i===11 && v.bank>=100?'已满':'';
+            if(button.dataset.status!==disabled || button.value!==String(id)){
+                button.value=id;
+                button.dataset.status=disabled;
                 button.disabled=!!disabled;
                 button.lastElementChild.innerHTML=disabled||offer.cost+icon('cash');
             }
@@ -159,7 +172,7 @@ function createPanels(root,send) {
             const next=button.getAttribute('aria-pressed')!=='true';
             button.setAttribute('aria-pressed',String(next));
             send('set',{[toggle]:next});
-        }else if(buy!==undefined)send('buy',+buy);
+        }else if(buy!==undefined)send('buy',+button.value);
         else if(op)send(op);
     });
     root.addEventListener('keydown',e=>{

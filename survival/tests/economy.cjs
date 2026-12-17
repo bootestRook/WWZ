@@ -4,11 +4,11 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {runInThisContext} = require('node:vm');
-const files = ['../../cpu/motion','../../cpu/rush',...[
-    'catalog','lanes','trace','combat','horde','economy','bots','session'
+const files = ['../../cpu/motion','../../cpu/rush','../../cpu/voxels',...[
+    'catalog','lanes','trace','surfaces','breach','combat','horde','economy','bots','session'
 ].map(name=>'../sim/'+name)];
 const source=files.map(f=>readFileSync(join(__dirname,f+'.js'),'utf8')).join('\n');
-const {createSession,SHOP} = runInThisContext('(()=>{'+source+'\nreturn {createSession,SHOP}})()');
+const {createSession,SHOP,GUNS} = runInThisContext('(()=>{'+source+'\nreturn {createSession,SHOP,GUNS}})()');
 function game(count=1) {
     const players=Array.from({length:count},(_,id)=>({id,role:id,hero:id,name:'P'+id}));
     const floor={shapes:[{m:[1,0,0,0,1,0,0,0,1,0,-1,-240],size:[960,2,620]}]};
@@ -66,7 +66,56 @@ test('交战中弹药交易不跳过换弹，双槽备弹已满不收费',()=>{
     assert.ok(p.reload>.9 && p.reload<1);
 });
 
-test('换装、补给、医疗、修闸、积蓄应急能量按实际交易结算',()=>{
+test('五把主武器各升两级，拒绝越级、过期购买和异枪交易，不替换弹匣或刷新开火冷却',()=>{
+    const {s,p,q,buy}=game(2);
+    p.cash=4000;
+    for (let gun=0;gun<5;gun++) {
+        if (gun!==p.primary) buy(6+gun);
+        const [second,third]=GUNS[gun].upgrades;
+        const cash=p.cash;
+        p.ammo=3;
+        p.stock=40;
+        p.fireDelay=.5;
+        buy(third);
+        buy(GUNS[(gun+1)%5].upgrades[0]);
+        assert.equal(p.cash,cash);
+        buy(second);buy(second);
+        assert.equal(p.upgrades[gun],1);
+        assert.equal(p.cash,cash-SHOP[second].cost);
+        buy(third);buy(third);
+        assert.equal(p.upgrades[gun],2);
+        assert.equal(p.cash,cash-SHOP[second].cost-SHOP[third].cost);
+        assert.deepEqual([p.ammo,p.stock],[3,40]);
+        assert.ok(p.fireDelay>.39);
+    }
+    s.step({0:{actions:['secondary']}});
+    assert.equal(p.gun,5);
+    buy(8);
+    assert.equal(p.gun,2);
+    assert.deepEqual(p.upgrades,[2,2,2,2,2]);
+    assert.deepEqual(q.upgrades,[0,0,0,0,0]);
+    const fresh=game();
+    fresh.p.cash=SHOP[GUNS[0].upgrades[0]].cost-1;
+    fresh.buy(GUNS[0].upgrades[0]);
+    assert.deepEqual(fresh.p.upgrades,[0,0,0,0,0]);
+});
+
+test('核心受击期间物资站无法远程连续修复，工程师应急抢修仍可用',()=>{
+    const {v,p,buy,s}=game();
+    const cash=p.cash;
+    v.gate=40;
+    v.coreHit=v.time;
+    buy(2);
+    assert.deepEqual([p.cash,v.gate],[cash,40]);
+    p.role=3;
+    s.step({0:{actions:['skill']}});
+    assert.equal(v.gate,60);
+    for(let i=0;i<300;i++)s.step();
+    buy(2);
+    assert.deepEqual([p.cash,v.gate],[cash-SHOP[2].cost,85]);
+});
+
+test('换装、补给、医疗、维修、积蓄应急能量按实际交易结算',()=>{
     const {v,p,buy}=game();
     p.cash=1200;
     buy(10);
@@ -193,10 +242,10 @@ test('防线限额、重建、攀越、受击间隔和自动机台归属',()=>{
     assert.equal(v.items.filter(a=>a.type==='wall').length,2);
     buy(3);
     const grid=get('grid');
-    const e={id:7,hp:50,x:grid.x,y:0,z:grid.z,kind:0,scale:1};
+    const e={id:7,hp:90,x:grid.x,y:0,z:grid.z,kind:0,scale:1};
     assert.ok(s.economy.block(e,1/60)<1);
     const hp=e.hp;
-    assert.ok(hp<50);
+    assert.equal(hp,58);
     s.economy.block(e,1/60);
     assert.equal(e.hp,hp);
     buy(4);
@@ -206,11 +255,15 @@ test('防线限额、重建、攀越、受击间隔和自动机台归属',()=>{
     s.economy.tick(1/60,{});
     assert.equal(turret.hp,turret.maxHp-1);
     assert.ok(v.events.some(ev=>ev.type==='shot' && ev.turretId===turret.id));
+    assert.equal(e.hp,4);
+    assert.equal(p.kills,0);
+    v.time+=.19;
+    s.economy.tick(1/60,{});
     assert.equal(p.kills,1);
     grid.hp=.5;
-    s.economy.block({...e,hp:50,nextShock:0},1/60);
+    s.economy.block({...e,hp:90,nextShock:0},1/60);
     assert.equal(grid.hp,0);
     s.economy.tick(1/60,{});
     assert.ok(!v.items.includes(grid));
-    assert.equal(s.economy.block({...e,hp:50},1/60),1);
+    assert.equal(s.economy.block({...e,hp:90},1/60),1);
 });

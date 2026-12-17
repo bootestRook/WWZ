@@ -81,7 +81,8 @@ function createLink(callbacks){
 // Local inputs are sampled at 60 Hz. Reconcile against the server's input
 // acknowledgement without applying an old mouse angle to the local camera.
 function createReplica(world,id){
-    const motion=createMotion(world.objects),history=[],pending=[],step=1/60;
+    const motion=createMotion(defenceObjects(world.objects)),history=[],pending=[],step=1/60;
+    const replayCuts=createBreachReplay(world.objects,null,motion);
     let current,seq=0,local,broken=0;
     let last=0,clock,offset,jitter=0,ox=0,oy=0,oz=0,nextCue=0;
     const frames=[];
@@ -105,6 +106,7 @@ function createReplica(world,id){
         frames.push({frame,slots});
         current=frame;
         while(broken<v.broken.length)motion.update(world.objects[v.broken[broken++]],[]);
+        replayCuts(v.cuts);
         local={...v.players.find(p=>p.id===id)};
         if(!old||!local.hp||!old.hp){
             // A final shot and a knockdown may arrive in the same snapshot.
@@ -143,6 +145,17 @@ function createReplica(world,id){
         pending.splice(n,1);
         return true;
     }
+    function blendPose(from,to,t){
+        // Never extrapolate into another action, or blend a crouch into a roar.
+        if(Math.fround(t)>=1)return to;
+        const action=from|0;
+        if(action!==(to|0))return from;
+        if((action===1||action===8)&&from-to>.5){
+            const phase=from-action+(to+1-from)*t;
+            return action+Math.min(.999,phase%1);
+        }
+        return from+(to-from)*t;
+    }
     function visible(buffer){
         const {actors:a,v}=current;
         const now=performance.now(),dt=Math.min(.1,(now-last)/1000);
@@ -168,6 +181,8 @@ function createReplica(world,id){
                 b[j+3]=old[k+3]+(newer[m+3]-old[k+3])*t;
                 const angle=newer[m+4]-old[k+4];
                 b[j+4]=old[k+4]+(angle-2*Math.PI*Math.round(angle/(2*Math.PI)))*t;
+                if(old[k+9]>=1||newer[m+9]>=1||a[j+9]>=1)
+                    b[j+9]=blendPose(old[k+9],newer[m+9],t);
             }
         }
         const decay=Math.exp(-dt*21);
@@ -182,5 +197,5 @@ function createReplica(world,id){
         });
         return {v:{...v,time:Math.max(v.time,clock+.05),players},actors:b};
     }
-    return {receive,predict,visible,confirmed};
+    return {receive,predict,visible,confirmed,get predictedPlayer(){return local;}};
 }
