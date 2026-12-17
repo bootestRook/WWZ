@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.bin binary
+*.ttf binary
+*.wasm binary
+cpu/vendor/rapier.cjs -text linguist-vendored

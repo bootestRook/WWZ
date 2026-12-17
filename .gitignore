@@ -1,0 +1,29 @@
+# Local builds and release packages
+/build/
+/dist/
+/release/
+/releases/
+/versions/
+/runtime/
+*.zip
+*.pck
+
+# Local tooling and scratch data
+/.work/
+/.godot/
+/.export/
+/export_credentials.cfg
+node_modules/
+__pycache__/
+*.py[cod]
+.venv/
+/survival/qa/
+*.log
+*.tmp
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,12 @@
+{
+  "name": "duanchao-lan",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node server.cjs",
+    "test": "node ../tests/lan.cjs"
+  },
+  "dependencies": {
+    "ws": "8.23.2"
+  }
+}

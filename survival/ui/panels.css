@@ -1,0 +1,176 @@
+#overlay {
+    --ink:#081b24; --paper:#fff6dc; --mint:#85e2d0; --orange:#ffb04f;
+    --fade:#bdcecf; --line:#b2c8cb40; --warn:#ff937d;
+    --number:Bahnschrift,Consolas,monospace; --gap:clamp(14px,2.4vh,32px);
+    position:absolute; inset:0; z-index:20;
+    display:grid; place-items:center; isolation:isolate; touch-action:pan-y;
+    background:radial-gradient(ellipse at center,#05111c4f,#031016cf);
+    color:var(--paper); font:600 clamp(14px,min(1.18vw,2.1vh),21px)/1.4 "Noto Sans SC","Microsoft YaHei UI",sans-serif;
+    font-variant-numeric:tabular-nums;
+    section {
+        display:flex; flex-direction:column; gap:var(--gap); width:min(93vw,49em); max-height:93%;
+        padding:var(--gap) clamp(18px,2.3vw,48px); outline:none; overflow:auto; overscroll-behavior:contain;
+        background:linear-gradient(140deg,#153541ed,#0a1d26fa 48%,#08171e);
+        box-shadow:0 28px 80px #0007,inset 0 2px var(--line);
+        scrollbar-color:#7d9a9f #07191e;
+    }
+    section>*{flex:none}
+    header,footer,button,h3,.p-balance,.p-loc,.p-reason,.p-msg,.p-live {
+        display:flex; align-items:center; gap:.65em;
+    }
+    h2,h3 {margin:0; line-height:1.15}
+    h2 {transform:skewX(-6deg); font-size:2em; font-weight:900; letter-spacing:.045em; white-space:nowrap}
+    svg {display:block; width:1.3em; height:1.3em; flex:none; pointer-events:none}
+    header{gap:1.1em; position:relative; padding-bottom:var(--gap); border-bottom:1px solid var(--line)}
+    .p-stamp{
+        padding:.22em .44em .15em .55em; font:900 1.48em/1 var(--number); color:#101f29;
+        clip-path:polygon(0 0,100% 0,100% 72%,83% 100%,0 100%); background:var(--orange);
+        border-left:.2em solid #c7883c;
+    }
+    .p-loc{gap:1.1em; color:var(--fade); margin-left:auto}
+    .p-loc span:last-child{font:700 1.28em/1 var(--number),"Microsoft YaHei UI"; color:var(--orange); min-width:3.35em}
+    button{font:inherit; color:inherit; cursor:pointer; white-space:nowrap; padding:0; border:none; background:none}
+    button:focus-visible,input:focus-visible {outline:2px solid var(--mint); outline-offset:1px}
+    button:disabled{cursor:default; color:#94acb4}
+    button:enabled:active {filter:brightness(.8)}
+    .p-x{justify-content:center; width:2.65em; height:2.65em; background:#10212b}
+    .p-x:hover{color:var(--orange); background:#1b3943}
+    .p-act{justify-content:space-between; gap:1.25em; min-width:9em; padding:.7em 1em; font-size:1.08em; letter-spacing:.06em;
+        background:#233d48; font-weight:800}
+    .p-act:enabled:is(:hover,:focus-visible){background:#31525c}
+    .p-primary{background:var(--orange); color:var(--ink); clip-path:polygon(0 0,100% 0,100% calc(100% - .7em),calc(100% - .7em) 100%,0 100%)}
+    .p-primary:enabled:is(:hover,:focus-visible){background:#ffc376; box-shadow:inset 4px 0 var(--paper)}
+    footer {justify-content:space-between; color:var(--fade)}
+    footer [role=status]{color:var(--mint); letter-spacing:.045em; overflow-wrap:anywhere}
+    .p-reason,.p-live{color:var(--warn); margin-left:auto}
+    .p-msg{padding-block:.85em; line-height:1.6; overflow-wrap:anywhere; color:var(--fade)}
+    .p-msg svg{color:var(--orange); width:2.3em; height:2.3em}
+
+    /* The supply manifest keeps its buttons stable while the host updates prices and counts. */
+    .p-balance{font:800 1.8em/1 var(--number); color:var(--orange); gap:.28em; border-left:1px solid var(--line); padding-left:.8em}
+    .p-balance svg{width:.9em; height:.9em}
+    .p-shop,.p-pause,.p-keys{display:grid; gap:var(--gap); grid-template-columns:1fr 1fr}
+    .p-shop h3{justify-content:space-between; margin-bottom:.75em; font-size:1.12em; color:var(--paper); letter-spacing:.06em}
+    .p-shop h3 small{color:var(--fade); font-size:.78em; letter-spacing:normal}
+    .p-shop h3 span{color:var(--mint); font-family:var(--number); font-size:1.14em}
+    .p-shop button{width:100%; padding:.44em .8em; gap:.85em; background:#28465491; text-align:left;
+        line-height:1.3; min-height:clamp(48px,8.75vh,4.5em); margin-top:3px; white-space:normal}
+    .p-shop button>svg{width:1.76em; height:1.76em; color:var(--mint)}
+    .p-shop strong{font-size:1.07em; font-weight:800; letter-spacing:.045em}
+    .p-shop small{display:block; color:var(--fade); font-size:max(12px,.83em); font-weight:500; margin-top:.16em}
+    .p-shop button>b{display:flex; gap:.3em; flex:none; align-items:center; margin-left:auto; color:var(--orange);
+        font:800 1.36em/1 var(--number)}
+    .p-shop button>b svg{width:.82em; height:.82em}
+    .p-shop button.p-short>b{color:var(--warn)}
+    .p-shop button:enabled:is(:hover,:focus-visible){background:#30535e; box-shadow:inset .26em 0 var(--orange)}
+    .p-shop button:disabled{background:#132832}
+    .p-shop button:disabled>b{color:var(--mint); font:700 .9em "Microsoft YaHei UI",sans-serif}
+    .p-shop button:disabled>svg,.p-shop button:disabled small{opacity:.64}
+
+    .p-set>label,.p-set>button{display:grid; width:100%; text-align:left; gap:1em; grid-template-columns:8em 1fr 4em;
+        align-items:center; min-height:3.55em; border-bottom:1px solid var(--line)}
+    .p-set input{width:100%; margin:0; accent-color:var(--orange); height:1.5em; cursor:pointer; touch-action:none}
+    output{color:var(--orange); text-align:right; font:700 1.15em/1 var(--number)}
+    .p-set>button{grid-template-columns:1fr auto}
+    .p-set>button span{border:1px solid var(--line); width:3em; padding:.2em; background:#07151d}
+    .p-set>button span::before{content:""; display:block; width:1.15em; height:1.15em; background:#647981}
+    .p-set>button[aria-pressed=true] span{border-color:var(--mint)}
+    .p-set>button[aria-pressed=true] span::before{margin-left:auto; background:var(--mint)}
+    .p-set>button:hover{color:var(--orange)}
+
+    .p-pause{grid-template-columns:1fr 2fr; gap:2.25em}
+    .p-pause nav{display:grid; gap:.55em; align-content:start}
+    .p-live{margin:0 0 .6em; font-size:.9em}
+    .p-keys{gap:0 1.25em}
+    .p-keys div{display:flex; align-items:center; justify-content:space-between; gap:.2em; min-height:2.88em;
+        border-bottom:1px solid var(--line); color:var(--fade); font-size:.92em}
+    kbd{display:block; padding:.22em .5em; background:#f7f3de; color:var(--ink);
+        font:800 .94em/1.1 var(--number),"Microsoft YaHei UI"; border-bottom:2px solid #8aa0a8; border-radius:2px}
+
+    .p-totals{display:grid; grid-template-columns:repeat(3,1fr); padding-block:.5em; color:var(--fade); letter-spacing:.1em}
+    .p-totals div:not(:first-child){border-left:1px solid var(--line); padding-left:clamp(12px,3.6vw,4em)}
+    .p-totals strong{display:block; margin-top:.16em; color:var(--paper); font:800 3.15em/1 var(--number); letter-spacing:-.025em}
+    .p-totals div:first-child strong{color:var(--orange)}
+    .p-results>div{display:grid; align-items:center; grid-template-columns:2.3fr 1fr 1fr .8fr; padding:.58em 1em;
+        text-align:right; border-bottom:1px solid var(--line); background:#213d476b}
+    .p-results>div:first-child{color:var(--fade); background:#05151a80}
+    .p-results>div>span:first-child{text-align:left; display:flex; align-items:center; gap:.8em; min-width:0}
+    .p-results>div>span>b{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+    .p-results small{color:var(--fade); flex:none}
+    .p-results>div>b{font:700 1.35em/1.35 var(--number)}
+    .p-results>div.p-self{background:#27474c; color:var(--mint); box-shadow:inset 4px 0}
+}
+#overlay[data-panel=shop] section{width:min(95vw,65em)}
+#overlay[data-panel=settings] section{width:min(94vw,35em)}
+#overlay[data-panel=settings] .p-x{margin-left:auto}
+#overlay[data-panel=disconnect] section{width:min(94vw,28em)}
+#overlay[data-panel=disconnect] footer{justify-content:flex-end}
+#overlay[data-panel=pause] section{width:min(95vw,54em)}
+@media(max-width:960px),(max-height:640px){
+    #overlay{
+        --gap:12px; font-size:14px;
+        section{padding:14px 16px; max-height:97%}
+        .p-shop button{min-height:3.33em; padding:.32em .55em; gap:.58em}
+        .p-shop small{font-size:12px}
+        .p-pause{gap:1.7em}
+        .p-keys{gap:0 1em}
+        .p-act{padding:.6em .8em}
+    }
+}
+@media(max-height:530px){
+    #overlay{
+        --gap:8px; font-size:13px;
+        section{padding-block:8px}
+        h2{font-size:1.54em}
+        .p-set>label,.p-set>button{min-height:2.8em}
+        .p-shop h3{margin:0 0 5px}
+        .p-shop button{min-height:2.65em; margin-top:1px}
+        .p-shop button>svg{width:1.34em; height:1.34em}
+        .p-shop button small{display:none}
+        .p-keys div{min-height:2.45em}
+        .p-totals{padding:0}
+        .p-totals strong{font-size:2em}
+        .p-results>div{padding:.4em .75em}
+    }
+}
+@media(max-width:760px){
+    #overlay{
+        h2{font-size:1.55em}
+        .p-shop button>svg{width:1.35em; height:1.35em}
+        .p-pause{gap:1em}
+        .p-act{min-width:7.6em; gap:.5em}
+        .p-keys{gap:0 .7em}
+        .p-keys div{font-size:.85em}
+        .p-totals strong{font-size:2.35em}
+    }
+}
+@media(max-width:639px){
+    #overlay{
+        --gap:12px;
+        header{gap:.65em; flex-wrap:wrap}
+        .p-shop,.p-pause{grid-template-columns:1fr}
+        .p-shop button{min-height:3.15em; margin-top:2px; padding-block:.26em}
+        .p-pause nav{grid-template-columns:repeat(3,1fr)}
+        .p-live{grid-column:1/-1; margin:0}
+        .p-act{font-size:.94em; min-width:6em; gap:.3em; padding:.75em .64em}
+        .p-pause .p-act{justify-content:center}
+        .p-pause .p-act svg{display:none}
+        .p-loc{order:3; width:100%; justify-content:space-between}
+        .p-loc span:last-child{text-align:right}
+        .p-balance{margin-left:auto; border:0; padding:0; font-size:1.5em}
+        .p-results>div{grid-template-columns:1.8fr 1fr 1.3fr .85fr; padding:.45em .55em; font-size:.92em}
+        .p-results>div>span:first-child{display:block}
+        .p-results small,.p-results>div>span>b{display:block}
+        .p-totals{font-size:.92em; letter-spacing:0}
+        .p-set>label{grid-template-columns:6em 1fr 3.3em; gap:.55em}
+        .p-reason{font-size:.9em}
+        section{overflow:hidden; padding:12px}
+        .p-shop,.p-results,.p-pause,.p-set{flex:1 1 auto; overflow:auto; overscroll-behavior:contain}
+    }
+    #overlay[data-panel=pause] .p-x{margin-left:auto}
+}
+@media(prefers-reduced-motion:no-preference){
+    #overlay section{animation:station-panel-in .16s ease-out}
+    #overlay button{transition:background-color .12s,color .12s}
+    @keyframes station-panel-in{from{opacity:.3; transform:translateY(8px)}}
+}

@@ -1,0 +1,216 @@
+// node --test survival/tests/economy.cjs
+const {test} = require('node:test');
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {join} = require('node:path');
+const {runInThisContext} = require('node:vm');
+const files = ['../../cpu/motion','../../cpu/rush',...[
+    'catalog','lanes','trace','combat','horde','economy','bots','session'
+].map(name=>'../sim/'+name)];
+const source=files.map(f=>readFileSync(join(__dirname,f+'.js'),'utf8')).join('\n');
+const {createSession,SHOP} = runInThisContext('(()=>{'+source+'\nreturn {createSession,SHOP}})()');
+function game(count=1) {
+    const players=Array.from({length:count},(_,id)=>({id,role:id,hero:id,name:'P'+id}));
+    const floor={shapes:[{m:[1,0,0,0,1,0,0,0,1,0,-1,-240],size:[960,2,620]}]};
+    const salvage=['hall',0,1,2,3,'remote','relief'].flatMap((district,row)=>
+        Array.from({length:district==='relief'?2:9},(_,i)=>({district,x:i*12,y:0,z:-30-row*20,yaw:0,lift:.02})));
+    const s=createSession({objects:[floor],salvage},{players,difficulty:0,seed:44});
+    s.horde.repopulate([]);
+    const v=s.v, [p,q]=v.players;
+    // These tests exercise purchases and rescue at a station after regrouping.
+    const station=v.items.find(a=>a.type==='shop');
+    for(const member of v.players)move(member,{...station,x:station.x+1+member.id});
+    s.step();
+    const buy=i=>s.step({0:{actions:['buy:'+i]}});
+    const hold=n=>{for(let i=0;i<n;i++) s.step({0:{use:true},1:{use:true}});};
+    const get=type=>v.items.find(a=>a.type===type);
+    return {s,v,p,q,buy,hold,get};
+}
+function move(p,{x,y,z}) {
+    Object.assign(p,{x,y:y+.02,z,vx:0,vy:0,vz:0});
+}
+
+test('四人在站点均可交易，远程、无效编号、余额不足、重复装备不收费',()=>{
+    const {s,v,p,buy}=game(4);
+    assert.ok(v.players.every(a=>a.shop));
+    const initial=p.cash;
+    buy(0); buy(2); buy(6+p.primary); buy(99); buy(-1);
+    assert.equal(p.cash,initial);
+    p.cash=SHOP[10].cost-1;
+    buy(10);
+    assert.equal(p.cash,SHOP[10].cost-1);
+    move(p,{x:0,y:0,z:-57});
+    buy(1);
+    assert.equal(p.shop,false);
+    assert.equal(p.med,1);
+    move(p,v.items.find(a=>a.type==='shop'));
+    s.clear=()=>false;
+    p.x+=1;
+    buy(1);
+    assert.equal(p.med,1);
+});
+
+test('交战中弹药交易不跳过换弹，双槽备弹已满不收费',()=>{
+    const {v,p,buy}=game();
+    v.left=0;
+    buy(99);
+    assert.equal(v.phase,'wave');
+    const {stock,otherStock,cash}=p;
+    p.ammo=2; p.otherAmmo=4; p.reload=1;
+    buy(0);
+    assert.equal(p.cash,cash);
+    p.stock-=20; p.otherStock-=5;
+    buy(0);
+    assert.deepEqual([p.stock,p.otherStock,p.cash],[stock,otherStock,cash-SHOP[0].cost]);
+    assert.deepEqual([p.ammo,p.otherAmmo],[2,4]);
+    assert.ok(p.reload>.9 && p.reload<1);
+});
+
+test('换装、补给、医疗、修闸、积蓄应急能量按实际交易结算',()=>{
+    const {v,p,buy}=game();
+    p.cash=1200;
+    buy(10);
+    assert.equal(p.gun,4);
+    p.ammo--;
+    buy(0); buy(0);
+    buy(1); buy(1); buy(1);
+    v.gate=88;
+    buy(2); buy(2);
+    for(let i=0;i<5;i++) buy(11);
+    assert.deepEqual([p.med,v.gate,v.bank],[3,100,100]);
+    assert.equal(p.cash,1200-SHOP[10].cost-SHOP[0].cost-2*SHOP[1].cost-SHOP[2].cost-4*SHOP[11].cost);
+});
+
+test('中止搜索清空进度，两个玩家同时读条仅结算一次，新波次补箱',()=>{
+    const {s,v,p,q,get,hold}=game(2), box=get('cache');
+    move(p,box); move(q,box);
+    const total=p.cash+q.cash;
+    hold(31);
+    assert.ok(p.progress>0 && q.progress>0);
+    s.step();
+    hold(24);
+    assert.ok(v.items.includes(box));
+    hold(24);
+    assert.equal(p.cash+q.cash,total+box.value);
+    assert.equal(v.events.filter(e=>e.type==='loot').length,1);
+    assert.equal(v.task.now,1);
+    assert.ok(!v.items.includes(box));
+    const count=v.items.length;
+    s.economy.refresh();
+    assert.equal(v.items.length,count+1);
+});
+
+test('有空位时轮换补给点，避开上波位置和驻足的玩家，保留医疗与弹药',()=>{
+    const {s,v,p}=game();
+    const spots=s.world.salvage.filter(a=>a.district==='hall');
+    const at=(spot,box)=>spot.x===box.x && spot.y===box.y && spot.z===box.z;
+    const stock=()=>v.items.filter(box=>spots.some(a=>at(a,box)));
+    const before=stock();
+    assert.equal(before.length,4);
+    move(p,spots.find(a=>!before.some(box=>at(a,box))));
+    s.economy.refresh();
+    const after=stock();
+    assert.deepEqual(after.map(a=>a.type).sort(),['ammo','cache','cache','med']);
+    assert.equal(new Set(after.map(a=>a.x)).size,4);
+    for(const a of after){
+        assert(!before.some(b=>at(a,b)));
+        assert(Math.hypot(p.x-a.x,p.z-a.z)>=3.5);
+    }
+});
+
+test('满额保留箱子，救援优先；倒地玩家不能交易',()=>{
+    const {s,v,p,q,hold,get}=game(2);
+    const box=get('med');
+    move(p,box); p.med=3;
+    hold(60);
+    assert.ok(v.items.includes(box));
+    p.med=1;
+    move(q,box);
+    s.hurt(q,100,null);
+    s.step();
+    hold(57);
+    assert.ok(v.items.includes(box));
+    assert.ok(p.interact.includes(q.name));
+    move(q,get('shop'));
+    s.step({1:{actions:['buy:1']}});
+    assert.equal(q.med,1);
+    hold(48);
+    assert.equal(p.med,2);
+});
+
+test('队友在商店旁倒地时 B 仍可补给，按住 E 优先救援且不同时交易',()=>{
+    const {s,p,q,hold,buy}=game(2);
+    const {cash,stock}=p;
+    s.hurt(q,100,null);
+    p.stock=0;
+    buy(0);
+    assert.equal(p.stock,stock);
+    assert.equal(p.shop,true);
+    assert.ok(p.interact.includes(q.name));
+    s.step({0:{use:true,actions:['buy:1']}});
+    assert.equal(p.cash,cash-SHOP[0].cost);
+    hold(122);
+    assert.equal(q.hp,45);
+    assert.equal(p.saves,1);
+});
+
+test('长休整才出现分诊楼救援箱，搜取一次后消失',()=>{
+    const {s,v,p,hold}=game();
+    const relief=()=>v.items.find(a=>a.name==='分诊楼救援箱');
+    assert.equal(relief(),undefined);
+    v.wave=6; v.left=115;
+    s.economy.refresh();
+    const box=relief(), initial=p.cash;
+    move(p,box);
+    hold(60);
+    assert.equal(p.cash,initial+150);
+    assert.equal(p.med,2);
+    assert.equal(relief(),undefined);
+    s.economy.refresh();
+    assert.ok(relief());
+    assert.notEqual(relief().x,box.x);
+    v.left=62;
+    s.economy.refresh();
+    assert.equal(relief(),undefined);
+});
+
+test('防线限额、重建、攀越、受击间隔和自动机台归属',()=>{
+    const {s,v,p,buy,get}=game();
+    p.cash=1000;
+    buy(5); buy(5); buy(5);
+    assert.equal(p.cash,1000-2*SHOP[5].cost);
+    const wall=get('wall');
+    const climber={x:wall.x,y:0,z:wall.z,kind:5,hp:100};
+    assert.equal(s.economy.block(climber,1/60),.8);
+    assert.equal(climber.vault,.55);
+    climber.vault=.4;
+    s.economy.block(climber,1/60);
+    assert.equal(climber.vault,.4);
+    wall.hp=.01;
+    s.economy.block(climber,1/60);
+    buy(5);
+    assert.ok(!v.items.includes(wall));
+    assert.equal(v.items.filter(a=>a.type==='wall').length,2);
+    buy(3);
+    const grid=get('grid');
+    const e={id:7,hp:50,x:grid.x,y:0,z:grid.z,kind:0,scale:1};
+    assert.ok(s.economy.block(e,1/60)<1);
+    const hp=e.hp;
+    assert.ok(hp<50);
+    s.economy.block(e,1/60);
+    assert.equal(e.hp,hp);
+    buy(4);
+    const turret=get('turret');
+    v.phase='wave';
+    s.enemies.push(e);
+    s.economy.tick(1/60,{});
+    assert.equal(turret.hp,turret.maxHp-1);
+    assert.ok(v.events.some(ev=>ev.type==='shot' && ev.turretId===turret.id));
+    assert.equal(p.kills,1);
+    grid.hp=.5;
+    s.economy.block({...e,hp:50,nextShock:0},1/60);
+    assert.equal(grid.hp,0);
+    s.economy.tick(1/60,{});
+    assert.ok(!v.items.includes(grid));
+    assert.equal(s.economy.block({...e,hp:50},1/60),1);
+});

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#102231">
+<link rel="icon" href="data:,">
+<title>断潮 · 七号客运站 | @@MODE@@</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<canvas id="city" aria-label="断潮 · 北外滩七号客运站"></canvas>
+<div id="hud" hidden>
+  <div id="location"><b>07</b><span id="zone">北外滩</span><span id="height"></span></div>
+  <div id="compass"><span id="north"></span><small id="bearing"></small></div>
+  <div id="cross"><i></i></div>
+  <div id="prompt"><span id="target"></span><span id="action">拆除</span></div>
+  <div id="notice"></div>
+  <nav id="rail">
+    <button id="atlasKey"><kbd>M</kbd>地图</button>
+    <button id="gateKey"><kbd>9</kbd>北门高台</button>
+    <button id="streetKey"><kbd>N</kbd>站前</button>
+    <button id="tourKey"><kbd>J</kbd>街巷</button>
+    <button id="towerKey"><kbd>G</kbd>东楼</button>
+    <button id="resetKey"><kbd>X</kbd>复原</button>
+    <button id="helpKey"><kbd>?</kbd>操作</button>
+  </nav>
+  <div id="capture">点击画面控制视角</div>
+  <div id="stats" hidden></div>
+  <div id="mobile"><div id="stick"><i></i></div><button id="up">跳</button><button id="smash">拆</button></div>
+</div>
+<div id="atlas" hidden></div>
+<dialog id="help">
+  <button id="dismiss" aria-label="关闭">×</button>
+  <small>北外滩　/　07</small><h1>最后一班渡船</h1>
+  <p>医院的转运车堵在断桥下。穿过公交或绕到药房后街，沿疏散标志向南，前往七号客运站登船闸厅。</p>
+  <dl>
+    <dt>移动 · 加速 · 跳跃</dt><dd>WASD　Shift　空格</dd>
+    <dt>转向 · 释放鼠标</dt><dd>鼠标 / 方向键　Esc</dd>
+    <dt>拆除 · 复原全图</dt><dd>左键或 E　X</dd>
+    @@FINE@@
+    <dt>切换东楼观察点</dt><dd>G</dd>
+    <dt>街巷 · 路口</dt><dd>J　T</dd>
+    <dt>北门高台 · 站前封锁线</dt><dd>9　N</dd>
+    <dt>街区 · 回闸厅</dt><dd>0 – 8　R</dd>
+    <dt>地面 · 地下地图</dt><dd>M　B</dd>
+    <dt>飞行 · 下降 / 上升</dt><dd>F　Q / E</dd>
+    <dt>隐藏界面 · 性能</dt><dd>H　P</dd>
+    <dt>环境声与音效开关</dt><dd>U</dd>
+    <dt>原生 / 自动分辨率</dt><dd>C</dd>
+  </dl>
+</dialog>
+<div id="boot">07　 /　正在载入北外滩</div>
+<script type="application/octet-stream" id="scene">@@WORLD@@</script>
+<script type="application/octet-stream" id="wasm">@@WASM@@</script>
+<script type="application/octet-stream" id="materials">@@MATERIALS@@</script>
+<script type="application/octet-stream" id="worker">@@ENGINE@@</script>
+<script type="text/plain" id="rapier-license">@dimforge/rapier3d-compat 0.21.0
+@@LICENSE@@</script>
+<script>@@MAIN@@</script>
+</body>
+</html>

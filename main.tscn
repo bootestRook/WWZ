@@ -1,0 +1,89 @@
+[gd_scene format=3]
+
+[ext_resource type="PackedScene" path="res://level/bund.tscn" id="1"]
+[ext_resource type="Script" path="res://level/review.gd" id="2"]
+[ext_resource type="Script" path="res://player/fps.gd" id="4"]
+[ext_resource type="Script" path="res://level/overlay.gd" id="5"]
+[ext_resource type="Script" path="res://level/batch.gd" id="6"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Haze"]
+sky_top_color = Color(0.40, 0.505, 0.60, 1)
+sky_horizon_color = Color(0.911, 0.888, 0.83, 1)
+ground_horizon_color = Color(0.858, 0.887, 0.888, 1)
+ground_bottom_color = Color(0.55, 0.622, 0.665, 1)
+sun_angle_max = 0.0
+
+[sub_resource type="Sky" id="Sky"]
+sky_material = SubResource("Haze")
+radiance_size = 2
+
+[sub_resource type="Environment" id="Daylight"]
+background_mode = 2
+sky = SubResource("Sky")
+ambient_light_source = 2
+ambient_light_color = Color(0.846, 0.902, 0.982, 1)
+ambient_light_sky_contribution = 0.0
+ambient_light_energy = 0.57
+reflected_light_source = 1
+fog_enabled = true
+fog_light_color = Color(0.72, 0.74, 0.75, 1)
+fog_density = 0.00138
+fog_sky_affect = 0.0
+
+[sub_resource type="CapsuleShape3D" id="Body"]
+radius = 0.35
+height = 1.8
+
+[node name="Terminal07" type="Node3D"]
+script = ExtResource("2")
+
+[node name="World" type="WorldEnvironment" parent="."]
+environment = SubResource("Daylight")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-43, 54, 0)
+light_color = Color(1, 0.928, 0.817, 1)
+light_energy = 0.31
+shadow_enabled = true
+shadow_bias = 0.025
+shadow_normal_bias = 1.4
+directional_shadow_max_distance = 255.0
+directional_shadow_blend_splits = true
+
+[node name="Bund" parent="." instance=ExtResource("1")]
+script = ExtResource("6")
+
+[node name="Player" type="CharacterBody3D" parent="."]
+position = Vector3(0, 10.04, -100.1)
+rotation_degrees = Vector3(0, -11, 0)
+floor_snap_length = 0.4
+floor_constant_speed = true
+floor_stop_on_slope = true
+script = ExtResource("4")
+
+[node name="Capsule" type="CollisionShape3D" parent="Player"]
+position = Vector3(0, 0.9, 0)
+shape = SubResource("Body")
+
+[node name="Eyes" type="Camera3D" parent="Player"]
+position = Vector3(0, 1.66, 0)
+rotation_degrees = Vector3(-7, 0, 0)
+current = true
+near = 0.13
+far = 1550.0
+fov = 65.0
+
+[node name="Overview" type="Camera3D" parent="."]
+position = Vector3(0, 840, -223)
+rotation_degrees = Vector3(-90, 0, 0)
+projection = 1
+size = 716.0
+far = 1100.0
+
+[node name="Survey" type="Camera3D" parent="."]
+near = 1.0
+far = 1750.0
+fov = 68.0
+
+[node name="HUD" type="Node2D" parent="."]
+script = ExtResource("5")
