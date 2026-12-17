@@ -5,7 +5,8 @@ function createSound(){
     const sounds={}, recipes=new Map(), voices=new Map();
     let ctx,master,stage,far,clock,warmId,modeName='menu',level=.8;
     let step=0,nextBeat=0,nextHorn=0,danger=0,heavy=false;
-    let phase,wave,count,gate,ground,foot=0,ready,wasDown=false,reloading=false;
+    let phase,wave,count,gate,ground,foot=0,ready,charged,wasDown=false,reloading=0;
+    let motor,sawing=0;
     const until=new Map();
     const roll=(a,b)=>a+Math.random()*(b-a);
     const clamp=(x,a,b)=>max(a,min(b,x));
@@ -98,6 +99,7 @@ function createSound(){
             for(let k=0;k<2;k++)contact('flesh'+gun+k,pitch,span,slap,spray,accents);
         });
         contact('crack',296,.099,2.06,.89,[3,7,14,23,41]);
+        contact('thud',89,.192,.69,.34,[12,27,44]);
         contact('tear',127,.184,.52,1.25,[6,12,23,31,48,72,95]);
         contact('bone',183,.27,1.7,.88,[4,12,30,52,69,107,142,199]);
         contact('collapse',71,.70,.32,.54,[25,73,108,177,205,241,318,366,435,521]);
@@ -161,6 +163,31 @@ function createSound(){
         noise('crumple',.34,.35,.97,0);
         noise('drum',.53,.019,.077,58);
         noise('snare',.29,.22,.65,195);
+        let draft=0,airflow=0;
+        bake('sweep',.237,t=>{
+            const n=roll(-1,1);
+            draft+=.035*(n-draft);
+            airflow+=(.37-.96*t)*(n-airflow);
+            return (airflow-draft)*exp(-328*(t-.103)**2);
+        });
+        // Motor, gear whine and chain chatter. All tones repeat in half a second.
+        function chain(t){
+            const a=tau*122*t+.48*sin(tau*14*t)+.26*sin(tau*6*t);
+            const teeth=.26*sin(a*7)+.12*sin(a*13)+roll(-.46,.46);
+            return Math.tanh(.54*sin(a)+.32*sin(2*a)+teeth*(.78+.34*sin(a)));
+        }
+        bake('saw',.5,chain);
+        bake('sawTap',.158,t=>chain(t)*min(1,t*65,(.158-t)*24));
+        // A short cable ratchet and the descending tail of a high-energy shot.
+        bake('reel',.62,t=>{
+            const ratchet=sin(tau*(36*t+44*t*t));
+            return (.36*sin(tau*(240*t+390*t*t))+roll(-.75,.75))*
+                (.37+.63*ratchet**6)*min(1,t*50,(.62-t)*6);
+        });
+        bake('arc',1.04,t=>{
+            const tone=tau*(86*t+29*(1-exp(-18*t)));
+            return (sin(tone)+.38*sin(1.5*tone)+roll(-.6,.6)*sin(59*t))*exp(-3.8*t);
+        });
         bake('beat',.22,t=>sin(275*t+3*sin(18*t))*exp(-21*t));
         bake('ring',.30,t=>(sin(7540*t)+.7*sin(12330*t)+.31*sin(18708*t))*exp(-15*t));
         bake('ping',.20,t=>sin(2936*t+1.1*sin(5983*t)*exp(-57*t))*exp(-20*t));
@@ -287,6 +314,31 @@ function createSound(){
         voices.set(src,amp.gain);
         src.onended=()=>voices.delete(src);
         src.start(ctx.currentTime+delay);
+        return src;
+    }
+    function rev(p){
+        const now=ctx.currentTime;
+        const swing=p.hp>0&&p.gun===SAW&&!p.drawing?p.swing:0;
+        // A tap may begin and end before the first frame or LAN confirmation.
+        if(!p.fireHeld&&swing>sawing&&allow('sawTap',.085))play('sawTap',.21,.88,.11);
+        sawing=swing;
+        if(motor&&!voices.has(motor))motor=null;
+        if(swing&&p.fireHeld){
+            if(!motor){
+                motor=play('saw',.21,.58,.11);
+                if(!motor)return;
+                motor.loop=true;
+                motor.playbackRate.setTargetAtTime(1,now,.042);
+            }
+            // Keep one voice alive only while the game supplies fresh frames.
+            // This deadline also covers a lost connection or a hidden tab.
+            motor.stop(now+.2);
+        }else if(motor){
+            voices.get(motor).setTargetAtTime(0,now,.014);
+            motor.playbackRate.setTargetAtTime(.48,now,.024);
+            motor.stop(now+.065);
+            motor=null;
+        }
     }
     function click(){
         if(!ctx||!allow('button',.04))return;
@@ -296,8 +348,8 @@ function createSound(){
         if(name===modeName)return;
         modeName=name;
         if(name==='menu'||name==='over'){
-            phase=wave=gate=count=ground=ready=undefined;
-            wasDown=reloading=false;danger=0;heavy=false;foot=0;
+            phase=wave=gate=count=ground=ready=charged=undefined;
+            wasDown=false;reloading=sawing=0;danger=0;heavy=false;foot=0;
         }
         if(!ctx)return;
         // Cancel delayed cues and fade sounding clips for a click-free pause.
@@ -458,11 +510,7 @@ function createSound(){
                 if(e.impacts?.length)impact(p,e,own);
                 if(!own&&(d>132||voices.size>39||!allow('teamFire',.034)))break;
                 if(!e.confirmed)play('shot'+e.gun,own?.56:.32*gain,roll(.95,1.045)*(e.drone?1.45:1),own?0:pan,0,d>21);
-                if(own&&!e.confirmed&&e.gun===2){
-                    play('bolt',.22,.68,-.11,.144);
-                    play('bolt',.26,1.16,-.06,.302);
-                }
-                if(own&&!e.confirmed&&p.ammo<=3&&allow('lastRounds',.12))play('bolt',.17,1.48,.28,.05);
+                if(own&&!e.confirmed&&e.gun!==2&&p.ammo<=3&&allow('lastRounds',.12))play('bolt',.17,1.48,.28,.05);
                 break;
             }
             case 'threat':{
@@ -528,21 +576,59 @@ function createSound(){
                 }
                 break;
             case 'reload':
-                if(own){
+                if(own&&e.gun===2){
+                    play('bolt',.24,.63,-.11,.18);
+                    play('ring',.095,1.4,.26,.33);
+                }else if(own){
                     play('bolt',.26,.86,.18);
                     play('coat',.20,.6,.13,.09);
                     play('click',.17,.71,.24,.21);
                 }
                 break;
             case 'swap':
-                if(own){play('coat',.24,.82);play('bolt',.21,1.36,.22,.14);}
-                break;
-            case 'melee':
-                if(d<18&&allow('swing',.085)){
-                    play('coat',.38*gain,.67,pan);
-                    play('step',.34*gain,.68,pan,.085);
+                if(own){
+                    play('coat',.24,.82);
+                    if(e.gun===CLUB)play('dent',.13,1.23,.24,.12);
+                    else play('bolt',.21,e.gun===SAW?.64:1.36,.22,.14);
                 }
                 break;
+            case 'melee':
+                if(d>=18)break;
+                if(e.gun===SAW){
+                    if(!own&&allow('teamSaw',.085))play('sawTap',.13*gain,roll(.94,1.03),pan);
+                    if(e.hit&&allow(own?'cut':'teamCut',.084))
+                        play('tear',(own?.37:.19)*gain,roll(1.23,1.58),pan);
+                }else if(own||allow('teamSwing',.085)){
+                    play(e.quick?'coat':'sweep',.37*gain,e.quick?.67:roll(.95,1.09),pan);
+                    if(e.hit){
+                        play('thud',.49*gain,roll(.91,1.11),pan,.083);
+                        if(!e.quick)play('dent',.25*gain,roll(.89,1.1),pan,.095);
+                    }
+                }
+                break;
+            case 'hook':
+                if(own){
+                    play('bolt',.33,1.18,-.34);
+                    play('reel',.23,1,-.21,.025);
+                    play('dent',.19,.76,pan,.08);
+                }else if(d<35)play('dent',.24*gain,1,pan);
+                break;
+            case 'ult':{
+                const level=own?1:gain,dir=own?0:pan;
+                play('drum',.5*level,.68,dir);
+                if(e.hero===0){
+                    play('arc',.54*level,.74,dir);
+                    play('blast',.39*level,.8,dir,.074);
+                }else if(e.hero===1){
+                    for(const [i,rate] of [1,1.5,2,2.5].entries())play('bell',.22,rate,dir,i*.09);
+                }else if(e.hero===2){
+                    play('arc',.42*level,1.31,dir);
+                    play('sizzle',.35*level,.61,dir,.026);
+                }else{
+                    for(let i=0;i<5;i++)play('arc',.19*level,1.4+i*.26,dir+(i%2?.48:-.48),i*.064);
+                }
+                break;
+            }
             case 'skill':
                 if(own||d<22){
                     const rate=[1.25,1.5,1.12,1,.67,.84,.75,1.68][e.role]||1;
@@ -588,11 +674,21 @@ function createSound(){
         gate=v.gate;
         if(ready===false&&p.skill<=0)play('ring',.091,.81);
         ready=p.skill<=0;
+        if(charged===false&&p.charge>=ULT_COST){
+            play('ping',.16,1.31);
+            play('bell',.19,2,0,.09);
+        }
+        charged=p.charge>=ULT_COST;
+        if(p.gun===2&&reloading>.72&&p.reload>0&&p.reload<=.72){
+            play('coat',.24,.79,.19);
+            play('bolt',.25,.86,.13,.082);
+        }
         if(reloading&&!p.reload&&p.ammo>0&&p.hp>0&&!events.some(e=>e.pid===p.id&&(e.type==='swap'||e.type==='shot'||e.type==='melee'))){
             play('bolt',.25,1.17,.16);
             play('click',.21,.85,.21,.061);
         }
-        reloading=p.reload>0;
+        reloading=p.reload;
+        rev(p);
         if(!wasDown&&p.down>0){play('drum',.46,.55);play('siren',.17,.55);}
         if(wasDown&&p.hp>0)play('bell',.2,2);
         wasDown=p.down>0;

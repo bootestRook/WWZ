@@ -16,7 +16,7 @@ function actor(role=0,id=0) {
 const foe = (z,x=0) => ({x,y:0,z,kind:0,scale:1,hp:100,hit:0,stun:0,yaw:Math.PI});
 function game(role) {
     const p = actor(role);
-    const v = {players:[p],events:[],items:[],gate:100};
+    const v = {players:[p],events:[],items:[],gate:100,phase:'wave'};
     const s = {
         v, enemies:[], emit:e=>v.events.push(e), rand:()=>0,
         trace:createTrace([]),
@@ -102,6 +102,44 @@ test('爬墙、翻越、扑跃、冲刺和吐息跟随头位，伏低时站姿�
         if (height<1.25) assert.equal(poseShot(e,0,1.55).hit,false,'站姿 '+action);
     }
 });
+test('爬出低洞的普通感染者贴地可爆头，起身前命中区不挡高处子弹',()=>{
+    for (const scale of [.94,1.06]) {
+        const e={kind:0,action:4.5,scale};
+        assert.ok(poseShot(e,.72,.5,true).head);
+        assert.ok(poseShot(e,.30,.43,true).hit);
+        assert.ok(poseShot(e,-.21,.32,true).hit);
+        assert.equal(poseShot(e,0,.91).hit,false);
+        assert.equal(poseShot(e,0,1.5).hit,false);
+        for (const [action,z,y] of [[4.74,.696,.67],[4.83,.63,.865],[4.91,.48,1.154],[4.999,.345,1.49]])
+            assert.ok(poseShot({...e,action},z,y,true).head,'起身 '+action);
+    }
+});
+test('出口上方的实墙挡弹，只有探出下沿的头部能被射中',()=>{
+    const {p,s,tick,shots,advance}=game();
+    const e={...foe(-9.02),id:1,action:4.0};
+    s.enemies.push(e);
+    // The wall ends at -8 m. A shutter in front covers everything above .9 m.
+    const block=(y,z,h,d)=>({shapes:[{m:[1,0,0,0,1,0,0,0,1,0,y,z],size:[3,h,d]}]});
+    s.trace=createTrace([block(1.5,-9,3,2),block(1.9,-7.9,2,.2)]);
+    p.pitch=Math.atan2(.5-1.66,7.77);
+    tick(['fire']);
+    assert.equal(shots().at(-1).hit,false);
+    advance(12);
+    // A steep angle at the door puts the shutter between the player and the face.
+    Object.assign(e,{z:-8.70,action:4.15});
+    p.z=-7.52;
+    p.pitch=Math.atan2(.5-1.66,.48);
+    tick(['fire']);
+    assert.equal(shots().at(-1).hit,false);
+    assert.ok(Math.abs(shots().at(-1).tz+7.8)<.001);
+    advance(12);
+    Object.assign(e,{z:-8.47,action:4.25});
+    p.z=0;
+    p.pitch=Math.atan2(.5-1.66,7.77);
+    tick(['fire']);
+    assert.ok(shots().at(-1).head);
+    assert.ok(shots().at(-1).tz>-8);
+});
 test('肩甲与裂囊能命中，腿部保持正常宽度，单侧骨盾破损后不再挡枪',()=>{
     const charger={kind:3,scale:1.34}, sac={kind:6,scale:1.13}, shield={kind:7,scale:1.18};
     assert.ok(poseShot(charger,.40,1.28).hit);
@@ -136,8 +174,8 @@ test('快速点按只排队一发，按实际开火帧确认，连点不绕过�
     const step=(seq,click)=>combat.tick(p,{seq,actions:click?['fire']:[]},1/60);
     assert.equal(p.fireDelay,0);
     const next=Math.ceil(g.interval*60);
-    for(let i=0;i<=next+20;i++) {
-        step(i,i<2);
+    for(let i=0;i<=next*2;i++) {
+        step(i,i===0 || i===next-4 || i===next-3);
         assert.ok(p.fireDelay>=0);
     }
     assert.deepEqual(shots().map(e=>e.seq),[0,next]);
@@ -175,7 +213,7 @@ test('换弹打断当帧恢复瞄准，保留备弹，按住连射也能主动�
     combat.tick(p,{seq:17,actions:['fire'],aim:true,fire:true},1/60);
     assert.deepEqual([p.reload,p.aim,p.ammo,p.stock],[0,true,4,GUNS[0].stock]);
     assert.equal(shots()[0].seq,17);
-    advance(6,true);
+    advance(5,true);
     tick(['reload'],true);
     assert.ok(p.reload>0);
     assert.equal(shots().length,1);
@@ -196,12 +234,12 @@ test('换弹末段点按将请求保留到装填完成，不退回旧弹匣',()=
         assert.equal(shots().length,0);
         advance(12);
         assert.equal(shots().length,1);
-        assert.deepEqual([p.ammo,p.stock],[31,GUNS[0].stock-(32-ammo)]);
+        assert.deepEqual([p.ammo,p.stock],[GUNS[0].mag-1,GUNS[0].stock-(GUNS[0].mag-ammo)]);
     }
 });
 test('慢速枪的剩余间隔不能靠换枪或装填打断缩短，首发输入不丢失', () => {
     for(const action of ['reload','secondary']) {
-        const {p,tick,advance,shots}=game(4);
+        const {p,tick,advance,shots}=game(2);
         const next=Math.ceil(GUNS[p.gun].interval*60);
         tick(['fire']);
         tick([action]);
@@ -209,7 +247,7 @@ test('慢速枪的剩余间隔不能靠换枪或装填打断缩短，首发输�
         advance(next-3);
         assert.equal(shots().length,1);
         tick();
-        assert.deepEqual(shots().map(e=>e.gun),[2,action==='reload'?2:5]);
+        assert.deepEqual(shots().map(e=>e.gun),[3,action==='reload'?3:5]);
         advance(45);
         assert.equal(shots().length,2);
     }
@@ -287,6 +325,115 @@ test('空弹匣自动装填，散射每次只消耗一发并发出一次反馈',
     assert.equal(p.stock,GUNS[2].stock-p.ammo);
     assert.equal(p.ammo,GUNS[2].mag);
 });
+test('碎浪每发同帧开始单发装填，按住不会连发，连续点按也只能在装填后开火',()=>{
+    for(const spam of [false,true]) {
+        const {p,v,combat,shots}=game(4);
+        assert.equal(p.ammo,1);
+        p.stock=2;
+        const frames=Math.round(GUNS[2].reload*60);
+        assert.equal(frames,144);
+        for(let seq=0;seq<=frames*3;seq++){
+            combat.tick(p,{seq,fire:true,actions:spam?['fire','reload']:[]},1/60);
+            if(seq===0)assert.deepEqual([p.ammo,p.stock,p.reload],[0,2,2.4]);
+            if(seq<frames)assert.equal(p.stock,2);
+        }
+        assert.deepEqual(shots().map(e=>e.seq),spam?[0,144,288]:[0]);
+        assert.equal(v.events.filter(e=>e.type==='reload').length,spam?2:1);
+        assert.deepEqual([p.ammo,p.stock,p.reload],spam?[0,0,0]:[1,1,0]);
+    }
+});
+test('碎浪中途切手枪可立即拔枪反击，补给和快速近战不能绕过重新装填',()=>{
+    const {p,combat,tick,shots,advance}=game(4);
+    p.stock=1;
+    tick(['fire']);
+    advance(40);
+    const left=p.reload;
+    assert(combat.refill(p));
+    assert.deepEqual([p.reload,p.ammo,p.stock],[left,0,GUNS[2].stock]);
+    tick(['secondary','fire']);
+    advance(13);
+    assert.deepEqual(shots().map(e=>e.gun),[2,5]);
+    assert(combat.refill(p));
+    assert.equal(p.otherAmmo,0);
+    tick(['primary','fire']);
+    advance(50);
+    assert(p.reload>0 && !p.ammo);
+    tick(['melee']);
+    assert(!p.reload && !p.ammo);
+    advance(50);
+    assert(p.reload>0 && !p.ammo);
+    advance(144);
+    assert.deepEqual([p.ammo,p.stock,shots().length],[1,GUNS[2].stock-1,2]);
+});
+test('疾风只加速碎浪的实际装填，末段点按保留一次，不叠加射速冷却',()=>{
+    const {p,combat,tick,shots,advance}=game();
+    combat.equip(p,2);
+    advance(15);
+    tick(['skill','fire']);
+    advance(80);
+    tick(['fire']);
+    advance(3);
+    assert.equal(shots().length,1);
+    tick();
+    assert.equal(shots().length,2);
+    assert.deepEqual([p.ammo,p.stock,p.reload],[0,23,2.4]);
+});
+test('近卫横扫只打前方、同层、无遮挡的最近七人，按住不重复挥击',()=>{
+    const {p,s,v,tick,advance,shots}=game(6);
+    assert.equal(p.gun,6);
+    const line=Array.from({length:8},(_,i)=>({...foe(-1-i*.18,i%2?.55:-.55),id:i+1,hp:130}));
+    const hidden=foe(-1), side=foe(-.7,1.65);
+    const miss=[foe(1),foe(-2.71),{...foe(-1),y:2},hidden,line[7],line[6]];
+    s.clear=(_,e)=>e!==hidden;
+    s.enemies=[hidden,side,...line.slice().reverse(),...miss.slice(0,3)];
+    tick(['fire','melee','reload'],true);
+    advance(50,true);
+    const hits=v.events.filter(e=>e.type==='melee');
+    assert.equal(hits.length,1);
+    assert.equal(hits[0].impacts.length,35);
+    assert(hits[0].kill && hits[0].hit && !hits[0].quick && side.hp<=0);
+    assert(miss.every(e=>e.hp>=100 && !e.stun));
+    assert(line.slice(0,6).every(e=>e.hp===14 && e.stun>0));
+    assert.deepEqual([p.ammo,p.stock,p.reload,shots().length],[0,0,0,0]);
+    tick(['fire']);
+    assert(line.slice(0,6).every(e=>e.hp<=0));
+});
+test('先锋电锯窄弧持续接触，贴身两人受伤，松开即停，交互与倒地期间不切割',()=>{
+    const {p,v,s,combat,tick,advance,shots}=game(5);
+    assert.equal(p.gun,7);
+    p.upgrades[p.gun]=1;
+    const a={...foe(-1),id:1,hp:900},b={...foe(-1.3,.1),id:2,hp:900};
+    const ignored=[foe(-1.8),foe(-1,1),foe(-2),foe(1),foe(-.8)];
+    s.clear=(_,e)=>e!==ignored[4];
+    s.enemies=[...ignored,b,a];
+    advance(60,true);
+    const hits=()=>v.events.filter(e=>e.type==='melee');
+    assert.equal(hits().length,9);
+    assert(hits().every(e=>e.weapon===2 && e.impacts[0]===1 && e.impacts[5]===2));
+    assert.deepEqual([a.hp,b.hp],[360,360]);
+    assert(ignored.every(e=>e.hp===100));
+    tick(['reload']);advance(20);
+    p.progress=.5;
+    combat.tick(p,{aim:true,use:true,fire:true,actions:['melee']},1/60);
+    p.hp=0;advance(20,true);
+    assert.deepEqual([hits().length,shots().length,p.reload,p.aim],[9,0,0,false]);
+});
+test('近战与副手切换仅交换两个槽，换武器不继承挥击动作，主机与客户端逐帧一致',()=>{
+    for(const role of [5,6]){
+        const {p,combat,shots}=game(role);
+        const gun=p.primary, replica=structuredClone(p);
+        const actions={0:['secondary','fire'],35:['melee'],36:['primary'],77:['fire'],120:['secondary']};
+        for(let seq=0;seq<145;seq++){
+            const input={seq,fire:seq>=77&&seq<110,aim:true,actions:actions[seq]||[]};
+            predictTrigger(replica,input,1/60);
+            combat.tick(p,input,1/60);
+            assert.deepEqual(replica,p);
+            if(seq===36)assert.deepEqual([p.gun,p.swing,p.ammo,p.otherAmmo],[gun,0,0,11]);
+            if(p.gun===gun)assert(!p.aim && !p.reload);
+        }
+        assert.deepEqual([p.gun,p.ammo,p.stock,shots().length],[5,11,96,1]);
+    }
+});
 test('普通和千人潮的满血首目标按实际开火次数击倒，连锁不重复伤害首目标',()=>{
     function count(gun,hp,tier,surge) {
         const {p,v,s,combat,tick,advance,shots}=game();
@@ -310,7 +457,7 @@ test('普通和千人潮的满血首目标按实际开火次数击倒，连锁�
         return shots().length;
     }
     for(const surge of [false,true]) {
-        const counts=(hp,tier)=>GUNS.map((_,gun)=>count(gun,hp,tier,surge));
+        const counts=(hp,tier)=>GUNS.slice(0,6).map((_,gun)=>count(gun,hp,tier,surge));
         assert.deepEqual(counts(90,0),[3,4,1,2,3,4]);
         assert.deepEqual(counts(104,0),[4,5,1,2,3,4]);
         assert.deepEqual(counts(90,2),[2,3,1,1,2,4]);
@@ -358,9 +505,8 @@ test('六米密集队列，碎浪初始近爆伤而不清场，强化后逐级�
     }
     for(let turn=0;turn<64;turn++){
         const kills=[0,1,2].map(tier=>shoot(tier,6,turn));
-        assert.equal(kills[0],1);
-        assert(kills[1]>1 && kills[1]<kills[2] && kills[2]>=6);
-        assert(shoot(0,6,turn,true)<=3);
+        assert.deepEqual(kills,[3,8,15]);
+        assert.equal(shoot(0,6,turn,true),8);
         assert.equal(shoot(2,25,turn),0);
     }
 });
@@ -391,7 +537,7 @@ test('碎浪打墙产生单一爆点，近侧受伤，墙后和半径外无伤�
     const {p,s,tick,shots,advance}=game(4);
     tick(['fire']);
     assert.equal(shots()[0].blast,undefined);
-    advance(40);
+    advance(Math.ceil(GUNS[2].reload*60));
     s.trace=createTrace([{shapes:[{m:[1,0,0,0,1,0,0,0,1,0,1,-4],size:[10,3,.2]}]}]);
     s.clear=(a,b)=>s.trace(a.x,a.y+1.05,a.z,b.x-a.x,b.y-a.y,b.z-a.z,1)>=1;
     const near=foe(-3.6,.72),far=foe(-3.6,1.44),outside=foe(-3.6,2),covered=foe(-4.3,.72);
@@ -401,7 +547,7 @@ test('碎浪打墙产生单一爆点，近侧受伤，墙后和半径外无伤�
     const shot=shots()[1];
     assert(!shot.hit && shot.splash && !shot.impacts);
     assert(Math.abs(shot.blast[2]+3.9)<.001);
-    assert(near.hp>=80 && near.hp<far.hp && far.hp<100);
+    assert(near.hp>0 && near.hp<far.hp && far.hp<100);
     assert.deepEqual([outside.hp,covered.hp],[100,100]);
 });
 

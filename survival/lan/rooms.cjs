@@ -2,7 +2,7 @@
 const { randomBytes, randomInt } = require('node:crypto');
 const { WebSocket } = require('ws');
 
-const VALID_ACTION = /^(?:fire|reload|swap|primary|secondary|skill|melee|med|ready|mark|buy:(?:[0-9]|1[0-9]|2[01]))$/;
+const VALID_ACTION = /^(?:fire|reload|swap|primary|secondary|skill|ult|hook|melee|med|ready|mark|buy:(?:[0-9]|1[0-9]|2[0-7]))$/;
 const validIndex = (n, count) => Number.isInteger(n) && n >= 0 && n < count;
 const clamp = (x, limit) => Number.isFinite(x) ? Math.max(-limit, Math.min(limit, x)) : 0;
 const linked = seat => seat.ws?.readyState === WebSocket.OPEN;

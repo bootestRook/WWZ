@@ -1,9 +1,10 @@
-// The first-person layer has its own short-range projection and depth buffer.
+// The inspection turntable and first-person view share meshes and materials.
 // Coordinates live in the character's local space, +Z toward the street.
-function createHands(canvas) {
+function createWeaponRenderer(canvas,inspect) {
     const gl=canvas.getContext('webgl2',{alpha:true,depth:true,antialias:true});
     if (!gl) throw Error('无法创建 WebGL 2 持械画面，请启用浏览器硬件加速');
-    const vertex=`#version 300 es
+    const header='#version 300 es\n'+(inspect?'#define INSPECT\n':'');
+    const vertex=header+`
     layout(location=0) in vec3 pos;
     layout(location=1) in vec3 normal;
     layout(location=2) in vec3 dye;
@@ -11,37 +12,58 @@ function createHands(canvas) {
     uniform vec3 offset, angles, hand, cell;
     uniform vec4 pulse,plume;
     uniform vec2 projection;
+    uniform float center,chain;
     out vec3 color, n, local, eye;
     flat out int surface;
 
     mat2 turn(float a){float s=sin(a),c=cos(a);return mat2(c,s,-s,c);}
     vec3 tilt(vec3 p){
+        #ifdef INSPECT
+        p.zx=turn(angles.x)*p.zx;
+        p.zy=turn(angles.y)*p.zy;
+        p.xy=turn(angles.z)*p.xy;
+        #else
         p.xy=turn(angles.z)*p.xy;
         p.zy=turn(angles.y)*p.zy;
         p.zx=turn(angles.x)*p.zx;
+        #endif
         return p;
     }
     void main(){
         surface=int(attr.x);
         color=dye;
         local=pos;
-        n=tilt(normal);
+        vec3 axis=normal;
+        // Each tooth follows both straight runs and both sprockets. Its
+        // phase shares the elbow weight slot, unused by rigid links.
+        if(attr.y==4.){
+            float s=mod(attr.z+chain,132.);
+            float t=mod(s,66.),d=min(t,50.);
+            mat2 spin=turn(-3.14159265*(step(66.,s)+(t-d)/16.));
+            local.zy=spin*pos.zy+vec2(s<66.?60.+d:110.-d,0.);
+            axis.zy=spin*axis.zy;
+        }
+        n=tilt(axis);
+        #ifdef INSPECT
+        eye=tilt(local-vec3(0.,0.,center))+offset;
+        #else
         vec3 pivot=vec3(0.,0.,38.);
-        vec3 v=pos-pivot;
+        vec3 v=local-pivot;
         if(attr.y==1.)v+=hand;
         if(attr.y==2.)v+=cell;
         if(attr.y==3.)v.z-=plume.w;
         eye=tilt(v)+pivot+offset;
         // Leave the elbows outside the picture while the wrists follow the prop.
-        eye=mix(eye,pos+vec3(16.,-16.,0.),attr.z);
+        if(attr.y!=4.)eye=mix(eye,pos+vec3(16.,-16.,0.),attr.z);
         if(surface==7){
             // A spark billboard shares the projection of its animated emitter.
             local.xy=normal.xy;
             eye.xy+=normal.xy*plume.xy*(.46+.54*pulse.x);
         }
+        #endif
         gl_Position=vec4(projection*eye.xy,eye.z-2.,eye.z);
     }`;
-    const fragment=`#version 300 es
+    const fragment=header+`
     precision highp float;
     in vec3 color,n,local,eye;
     flat in int surface;
@@ -102,6 +124,11 @@ function createHands(canvas) {
             if(wear>.975 && dust>.63)base+=vec3(.08,.075,.06);
         }
         vec3 rgb=(base*light+(shine*(.052+.22*metal)+rim*(.07+.11*metal))*vec3(.84,.94,1.))*occlusion;
+        #ifdef INSPECT
+        // Broad frontal softbox and a cool strip along the far bevels.
+        float strip=pow(max(0.,dot(N,normalize(vec3(.44,.87,-.21)))),6.);
+        rgb+=base*vec3(.48,.58,.64)*(.38+.62*facing)+vec3(.37,.65,.72)*strip*(.24+.44*metal);
+        #endif
         rgb+=pulse.x*flameTint*.81*(.08+.82*smoothstep(30.,74.,local.z))*(.45+.55*sky);
         rgb+=vec3(.12,.48,.31)*pulse.z*max(0.,N.y);
         rgb+=accent*pulse.w*(.16+.4*rim);
@@ -123,13 +150,13 @@ function createHands(canvas) {
         return p;
     }
 
-    const {sin,cos,PI,max,min,exp}=Math;
+    const {PI,max,min}=Math;
     const paint=[0xe4a441,0x61b5ab,0xd45d3e,0xc4c6bb,0xd49632,0x9bb183];
     const palmZ=[55,50,51,57,53,40];
     const charcoal=0x202934, navy=0x313e49, steel=0x647580, silver=0x95a5a9, voids=0x0b1218;
     const amber=0xffb745, lamp=0xb0ffeb;
     function mesh(gun){
-        const data=[];
+        const data=[],points=[];
         let joint=0;
         function face(a,b,c,d,col,surface){
             const ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2];
@@ -143,12 +170,13 @@ function createHands(canvas) {
             if(d){point(a);point(c);point(d);}
         }
         // Sections are bevelled octagons, from the near end to the far end.
-        function loft(rows,col,surface=0){
+        function loft(rows,col,surface=0,vertical=false){
             const rings=rows.map(([z,x,y,width,height,cut=1,anchor=0])=>{
                 const w=width*.5,h=height*.5,k=min(w*.95,h*.95,cut);
                 return [[-w+k,-h],[w-k,-h],[w,-h+k],[w,h-k],[w-k,h],[-w+k,h],[-w,h-k],[-w,-h+k]]
-                    .map(([u,v])=>[x+u,y+v,z,anchor]);
+                    .map(([u,v])=>vertical?[x+u,-z,y+v,anchor]:[x+u,y+v,z,anchor]);
             });
+            if(inspect&&joint!==4)for(const ring of rings)for(const [x,y,z] of ring)points.push(x,y,z);
             const first=rings[0],last=rings.at(-1);
             for(let i=1;i<7;i++){
                 face(first[0],first[i+1],first[i],null,col,surface);
@@ -164,6 +192,84 @@ function createHands(canvas) {
         }
         function block(x,y,z,w,h,d,col,cut=.14,mat=0){
             loft([[z-d/2,x,y,w,h,cut],[z+d/2,x,y,w,h,cut]],col,mat);
+        }
+        if(gun===CLUB){
+            // Salvaged steel bar with a ribbed grip, a ferrule at each end
+            // and two bands of rescue paint above the hand.
+            const band=(z,d,w,col,mat=0)=>block(0,0,z,w,w,d,col,w*.29,mat);
+            band(64,75,4.26,silver);
+            band(37,21,4.9,charcoal,1);
+            for(let i=0;i<13;i++)band(27.4+1.55*i,1.25,5.17,navy,3);
+            for(const z of [26.5,47.4]){
+                band(z,1.82,5.74,steel);
+                band(z,.83,5.86,voids,1);
+            }
+            band(52.1,7.3,4.38,0xe99729);
+            band(57.6,1.51,4.38,amber);
+            band(49,.82,4.47,charcoal);
+            band(53,1.45,4.48,charcoal);
+            band(95,1.9,4.58,steel);
+            band(99.1,6.1,5.84,navy);
+            band(96.32,1.21,6.12,silver);
+            band(102,1.55,6.32,steel);
+            for(let i=0;i<4;i++)band(97.3+i,.42,5.99,steel);
+            if(!inspect)arm(1,37,3.6,-3.69);
+            return upload(25,99);
+        }
+        if(gun===SAW){
+            const orange=0xf37224,red=0xb83e14;
+            // Rear trigger loop, motor housing and wrap-around front grip.
+            block(0,0,31,4,4.3,23,charcoal,1.23,1);
+            block(0,2.26,32,2.9,.88,10,red);
+            block(0,-2.21,37,2.4,1.9,4.1,steel);
+            loft([[18,0,-4.6,4.6,9.8],[21,0,-5,6,13],[24,0,-5.8,5.2,11.6]],orange);
+            block(0,-10.26,31,8.4,2,23.1,navy,.63);
+            loft([[39,0,-1,11,13,2],[43,0,0,17,17,3],[59,0,0,17.4,17,3],[65,0,0,14,14,2]],red);
+            block(0,-7,52,17.84,5.2,24,navy,1.8);
+            loft([[39,0,2,13,9.5,2],[42,0,2,18,14,3],[55,0,2,18.35,14,3],[58,0,2,17,13,2]],orange);
+            block(0,9,47,11.6,1.13,11,navy,.54);
+            for(let i=0;i<6;i++)block(0,9.65,42.65+1.7*i,11.1,.79,.8,steel);
+            for(const s of [-1,1]){
+                block(s*8.41,0,50,3.6,10.4,15.7,charcoal,1.55);
+                for(let i=0;i<7;i++)block(s*10.18,0,44+i*1.92,.68,7.8,.79,steel,.25);
+                for(const z of [42,58])block(s*8.84,3.6,z,.8,1.33,1.4,silver);
+                block(s*6,5,42,2.8,1.2,6.4,amber);
+            }
+            block(0,2,38.9,10.65,5.32,1.12,navy,.86);
+            for(let i=0;i<4;i++)block(-3.24+i*2.16,2.48,38.22,1.52,.74,.36,i?lamp:amber,.16,6);
+            for(const s of [-1,1]){
+                loft([[-14,s*10,56,4,4,1.1],[-10,s*12.5,55,3.5,3.7,1.1],
+                    [4,s*12.5,55,3.5,3.7,1.1],[6,s*8,56,4.5,4.8,1.2]],charcoal,1,true);
+                block(s*12.5,8,55,3.65,1.46,3.84,amber,.91);
+            }
+            block(0,12.58,56,22.5,3.57,3.64,charcoal,1.48,1);
+            block(0,10,62,15.9,5.7,1.71,navy,.83);
+            block(0,12.46,62,14,1.2,1.93,amber,.23);
+            // Guide plate, oiler slot and rounded nose, then the moving chain.
+            const plate=[[59,0,0,1.1,9.96],[110,0,0,1.1,9.96]];
+            for(let i=1;i<=6;i++)plate.push([110+4.98*Math.sin(i*PI/12),0,0,1.1,max(.1,9.96*Math.cos(i*PI/12))]);
+            loft(plate,silver);
+            for(const s of [-1,1]){
+                block(s*.56,0,86,.23,4.9,35,steel);
+                block(s*.7,0,86,.15,1.35,32,navy);
+                block(s*.59,0,109,.22,4.5,4.5,navy);
+                block(s*.76,0,109,.23,2.19,2.19,silver);
+            }
+            joint=4;
+            for(let i=0;i<60;i++){
+                const row=(z,y,w,h)=>[z,0,y,w,h,.16,i*2.2];
+                loft([row(-1,5,1.64,.98),row(1,5,1.64,.98)],charcoal);
+                if(i%2===0)loft([row(-.93,5.38,1.6,.64),row(.8,5.98,2.05,1.58)],steel);
+            }
+            if(inspect){
+                // Tooth positions are computed on the GPU. Fit the outer
+                // sweep as well as the guide plate for steep viewing angles.
+                for(const x of [-1.1,1.1])for(const y of [-7,7])points.push(x,y,60,x,y,117);
+            }else{
+                arm(1,30,3.53,-3.47);
+                arm(-1,55,-15.5,-.1);
+            }
+            return upload(18,113);
         }
         const color=paint[gun],short=gun===5,heavy=gun===4,scope=gun===3;
         const tip=[78,69,73,88,82,58][gun],start=short?29:18;
@@ -306,6 +412,35 @@ function createHands(canvas) {
             }
             loft([cuff(6,9.4),[z-1.7,x+side*1.5,y,9.8,9,2.9],[z+2.6,x,y,10.5,8.44,2.9],
                 [z+6.4,x-side*1.5,y+.61,7.1,6.36,2.1]],leather,3);
+            if(gun===CLUB||gun===SAW){
+                if(left){
+                    // Fingers around the saw's upright handle, thumb on the
+                    // near side. Leave the yellow stop above the index finger.
+                    for(let i=0;i<4;i++){
+                        const h=y+5.4-2.18*i;
+                        block(x+2,h,z+3.2,8,2.17,2.85,leather,1,3);
+                        block(x+5.88,h,z,2.87,2.08,6.39,charcoal,.84,3);
+                        block(x-1.8,h,z+2.31,3.98,2.03,3.52,trim,.84,3);
+                    }
+                    loft([[z-6,x,y+2.1,4.7,5.1,1.54],[z-4,x+1.3,y+4,6.9,4.22,1.81],
+                        [z-2,x+4.42,y+4.1,3.7,3.87,1.71]],leather,3);
+                    block(x+2.6,y+5.6,z-3.67,3.83,1.6,2.41,trim,.66,3);
+                }else{
+                    // A closed fist wraps the bar or rear trigger grip.
+                    for(let i=0;i<4;i++){
+                        const b=z-3.35+i*2.34;
+                        const tip=-2.07+.94*Math.sin((i+.5)*PI*.25);
+                        block(0,-3.83,b,8.27,3.3,2.35,leather,1.58,3);
+                        block(-3.54,-.54,b,3.64,6.46,2.34,charcoal,1.58,3);
+                        block(tip,2.85,b,5.89,2.87,2.29,leather,1.1,3);
+                        block(-3.43,2.44,b,2.51,2.5,2.09,trim,.76,3);
+                    }
+                    loft([[z-4.91,5.45,-.66,4.98,4.7,1.8],[z-.91,4.27,2.13,4.5,5.21,1.89],
+                        [z+1.67,2.1,4.34,4.83,3.72,1.47],[z+3.01,-.93,5.11,3.15,2.87,1.2]],leather,3);
+                    block(2.17,5.36,z+1.41,3.13,1.87,2.68,trim,.78,3);
+                }
+                return;
+            }
             // Knuckle panels follow the curve of the supporting palm.
             for(let i=0;i<4;i++){
                 const reach=Math.sin((i+.5)*PI*.25);
@@ -321,29 +456,78 @@ function createHands(canvas) {
             block(u-side*.35,y+6.57,z+2,2.6,1.7,3.19,trim,.67,3);
             for(let i=0;i<3;i++)block(u,y+6.38-i*.31,z-.06-i*.67,2.8,.51,.42,trim,.22,3);
         }
-        arm(1,29,3.3,-8.51);
-        arm(-1,palmZ[gun],-d-.81,short?-7.8:-5.85);
-        const solid=data.length/12;
-        for(const [x,y] of [[-1,-1],[1,-1],[1,1],[1,1],[-1,1],[-1,-1]])
-            data.push(0,.1,tip,x,y,0,1,1,1,7,0,0);
-        const vao=gl.createVertexArray(),buf=gl.createBuffer();
-        gl.bindVertexArray(vao);
-        gl.bindBuffer(gl.ARRAY_BUFFER,buf);
-        gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
-        for(let i=0;i<4;i++){
-            gl.enableVertexAttribArray(i);
-            gl.vertexAttribPointer(i,3,gl.FLOAT,false,48,i*12);
+        // Finish the rear and underside hidden by the shooter's hands and camera.
+        const butt=gun===1?0:gun===2?-5:scope?-12:-8;
+        if(inspect){
+            const compact=gun===1,scatter=gun===2;
+            loft([[butt,0,-3,5.5,13],[butt+2,0,-3,6,13],[butt+6,0,-1,6,9],
+                [10,0,.2,4.5,4],[17,0,.2,4.5,4]],navy,1);
+            block(0,-3,butt,5.9,13,1.8,charcoal,.85,1);
+            block(0,-3,butt+1.2,6.2,12,.7,color);
+            block(0,.25,13,4.8,3.2,5.4,steel);
+            if(!compact){
+                block(0,3,2,6.3,2.6,14,charcoal,.8,1);
+                block(0,-4.67,6,3,1.5,20,steel);
+            }
+            // Pistol grip, trigger and guard.
+            loft([[3,0,27,5.4,9],[6,0,26,5,6],[15,0,22,5,6.2],[17,0,22,5.6,7]],charcoal,1,true);
+            block(0,-16.95,22,5.85,.9,7.4,steel);
+            for(let i=0;i<5;i++)block(0,-8.2-i*1.44,25-i*.61,5.1,.51,5,navy);
+            block(0,-8.75,32.1,1.5,1,11,navy);
+            block(0,-6.25,37.35,2.1,5.4,1.4,navy);
+            loft([[4,0,32,1.3,1.5],[6,0,31.5,1.2,1],[7.6,0,32.5,1,1]],steel,0,true);
+            if(scatter){
+                block(0,-4.6,54,5.9,4.9,34,navy,1.9);
+                block(0,-4.6,70.7,6,5,2,steel,1.9);
+            }else{
+                const len=scope?11:compact?18:16,depth=compact?4.9:8.1;
+                const tipZ=compact?43:scope?42.5:46;
+                loft([[3,0,42,5,depth],[8,0,42,5,depth],[len,0,tipZ,5,depth]],navy,0,true);
+                block(0,-len,tipZ,5.6,1.4,depth+1.3,charcoal);
+                block(0,1.4-len,tipZ,5.3,.6,depth,color);
+                for(const s of [-1,1]){
+                    block(2.5*s,-7.2,42,.3,3.4,depth*.68,steel);
+                    for(const k of [-.2,.2]){
+                        const z=42+k*depth;
+                        loft([[8,2.52*s,z,.24,.68],[len-1,2.52*s,tipZ+k*depth,.24,.68]],charcoal,0,true);
+                    }
+                }
+            }
+            const bore=scatter?6.8:compact?3.8:4.5;
+            block(0,.1,tip+1,bore,bore,5,charcoal,bore*.36);
+            block(0,.1,tip+3.5,bore*1.15,bore*1.15,1.5,steel,bore*.36);
+            block(0,.1,tip+4.28,bore*.83,bore*.83,.16,voids,bore*.25);
+        }else{
+            arm(1,29,3.3,-8.51);
+            arm(-1,palmZ[gun],-d-.81,short?-7.8:-5.85);
         }
-        return {vao,solid,tip};
+        return upload(butt,tip);
+        function upload(butt,tip){
+            const solid=data.length/12;
+            if(!inspect&&!GUNS[gun].melee){
+                for(const [x,y] of [[-1,-1],[1,-1],[1,1],[1,1],[-1,1],[-1,-1]])
+                    data.push(0,.1,tip,x,y,0,1,1,1,7,0,0);
+            }
+            const vao=gl.createVertexArray(),buf=gl.createBuffer();
+            gl.bindVertexArray(vao);
+            gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+            gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.STATIC_DRAW);
+            for(let i=0;i<4;i++){
+                gl.enableVertexAttribArray(i);
+                gl.vertexAttribPointer(i,3,gl.FLOAT,false,48,i*12);
+            }
+            return {vao,solid,tip,butt,points};
+        }
     }
-    let uniforms,models;
+    const uniforms={},models=[];
     function setup(){
         const prog=program();
         gl.useProgram(prog);
-        uniforms={};
-        for(const key of ['projection','offset','angles','hand','cell','pulse','plume','flameTint','charge','accent'])
+        for(const key of ['projection','offset','angles','hand','cell','pulse','plume','flameTint','charge','accent','center','chain'])
             uniforms[key]=gl.getUniformLocation(prog,key);
-        models=paint.map((_,gun)=>mesh(gun));
+        if(inspect){
+            for(const {weapon} of ROLES)if(!models[weapon])models[weapon]=mesh(weapon);
+        }else GUNS.forEach((_,gun)=>models[gun]=mesh(gun));
         gl.disable(gl.DITHER);
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
@@ -352,11 +536,73 @@ function createHands(canvas) {
     }
     setup();
     canvas.addEventListener('webglcontextlost',e=>e.preventDefault());
-    canvas.addEventListener('webglcontextrestored',setup);
+    canvas.addEventListener('webglcontextrestored',()=>{models.length=0;setup();});
+    return {gl,models,uniforms,palmZ};
+}
 
+// Reuse a single canvas across menu/room redraws. Redraw only on an actual
+// interaction or resize. No rendering loop is kept alive during combat.
+function createWeaponPreview(){
+    const canvas=document.createElement('canvas');
+    const {gl,uniforms,models}=createWeaponRenderer(canvas,true);
+    let gun,yaw,pitch,drag;
+    function draw(){
+        if(!canvas.clientWidth||!canvas.clientHeight||gl.isContextLost())return;
+        const ratio=Math.min(2,devicePixelRatio*1.5);
+        const w=Math.round(canvas.clientWidth*ratio),h=Math.round(canvas.clientHeight*ratio);
+        if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+        const {vao,solid,tip,butt,points}=models[gun];
+        const center=(tip+4+butt)/2,bank=gun===CLUB?-.24:-.11,distance=230;
+        const rise=GUNS[gun].melee?0:2;
+        // Match the inspection shader's perspective. Fit the actual silhouette
+        // so tall sights and grips stay visible during a full turn.
+        const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+        const cb=Math.cos(bank),sb=Math.sin(bank);
+        let halfWidth=(tip+6-butt)/2,halfHeight=gun===CLUB?10:16.5;
+        for(let i=0;i<points.length;i+=3){
+            const x=points[i],y=points[i+1],z=points[i+2]-center;
+            const u=x*cy+z*sy,d=z*cy-x*sy,v=y*cp+d*sp,k=distance/(distance+d*cp-y*sp);
+            halfWidth=Math.max(halfWidth,Math.abs(u*cb-v*sb)*k);
+            halfHeight=Math.max(halfHeight,Math.abs(rise+u*sb+v*cb)*k);
+        }
+        const scale=distance*.93*Math.min(w/halfWidth,h/halfHeight);
+        gl.viewport(0,0,w,h);
+        gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+        gl.uniform1f(uniforms.center,center);
+        gl.uniform3f(uniforms.offset,0,rise,distance);
+        gl.uniform3f(uniforms.angles,yaw,pitch,bank);
+        gl.uniform2f(uniforms.projection,scale/w,scale/h);
+        gl.uniform1f(uniforms.charge,1);
+        gl.bindVertexArray(vao);
+        gl.drawArrays(gl.TRIANGLES,0,solid);
+    }
+    canvas.onpointerdown=e=>{
+        if(e.button||!e.isPrimary)return;
+        canvas.setPointerCapture(e.pointerId);
+        drag={x:e.clientX,y:e.clientY,yaw,pitch};
+    };
+    canvas.onpointermove=e=>{
+        if(!drag||!canvas.hasPointerCapture(e.pointerId))return;
+        yaw=drag.yaw+(e.clientX-drag.x)*Math.PI*2/canvas.clientWidth;
+        pitch=Math.min(.8,Math.max(-.8,drag.pitch-(e.clientY-drag.y)*.009));
+        draw();
+    };
+    canvas.onlostpointercapture=()=>drag=null;
+    canvas.addEventListener('webglcontextrestored',draw);
+    new ResizeObserver(draw).observe(canvas);
+    return (stage,id)=>{
+        if(gun!==id){gun=id;yaw=-1.89;pitch=.3;}
+        stage.append(canvas);
+        draw();
+    };
+}
+
+function createHands(canvas){
+    const {gl,models,uniforms,palmZ}=createWeaponRenderer(canvas,false);
+    const {sin,cos,PI,max,min,exp}=Math;
     let time=0,step=0,speed=0,run=0,swayX=0,swayY=0,lift=0;
     let owner=-1,lastGun=-1,oldGun,oldCharge,charge=0,drawTime=1;
-    let shot=1,seed=0,melee=1,heal=1,skill=1,work=0;
+    let shot=1,seed=0,melee=1,heal=1,skill=1,work=0,chain=0,rev=0;
     let kick=0,momentum=0,burst=0,grasp=0,rotate=0,pull=0;
     const clamp=x=>max(0,min(1,x));
     const bump=(a,b,t)=>sin(PI*clamp((t-a)/(b-a)));
@@ -396,21 +642,70 @@ function createHands(canvas) {
         if(lastGun!==p.gun){
             drawTime=lastGun<0?1:0;
             oldGun=lastGun;oldCharge=charge;lastGun=p.gun;
-            kick=momentum=burst=grasp=rotate=pull=0;shot=1;
+            kick=momentum=burst=grasp=rotate=pull=rev=0;shot=melee=1;
         }
         const config=GUNS[p.gun];
-        charge=p.ammo/config.mag;
+        charge=config.melee?0:p.ammo/config.mag;
         let shots=0;
         for(const ev of events){
             if(ev.pid!==p.id)continue;
             if(ev.type==='shot'&&!ev.drone&&!ev.confirmed&&ev.gun===p.gun)shots++;
-            if(ev.type==='melee')melee=.013;
+            if(ev.type==='melee'&&ev.quick&&!config.melee)melee=.013;
             if(ev.type==='heal')heal=0;
-            if(ev.type==='skill')skill=0;
+            if(ev.type==='skill'||ev.type==='ult')skill=0;
+        }
+        // Stow the previous model, then present the new one within the
+        // simulation's switch delay. The outgoing display keeps its own charge.
+        const stow=drawTime<.061&&!shots;
+        const gun=stow?oldGun:p.gun,model=models[gun];
+        const raise=shots?0:stow?ramp(-.007,.061,drawTime):1-ramp(.061,.207,drawTime);
+        const v=Math.hypot(p.vx,p.vz);
+        speed=ease(speed,p.grounded?min(v/7,1):0,13,dt);
+        const running=v>7.5&&p.grounded&&shot>.19&&melee>.3&&!p.reload&&!shots&&!p.swing;
+        run=ease(run,running?1:0,running?10:32,dt);
+        lift=ease(lift,max(-1,min(1,p.vy*.11)),11,dt);
+        step+=dt*(7+v*.88);
+        swayX=ease(swayX,0,10,dt)+max(-.16,min(.16,lookX));
+        swayY=ease(swayY,0,12,dt)+max(-.13,min(.13,lookY));
+        const aspect=width/height,zoom=max(.78,min(1,aspect/1.32));
+        const wide=min(1,aspect/(1.69*zoom));
+        const glow=bump(0,.68,heal),cast=bump(0,.42,skill),breath=sin(time*2.4);
+        work=ease(work,p.progress>0?1:0,12,dt);
+        gl.uniform2f(uniforms.projection,1.68*zoom/aspect,1.68*zoom);
+        const tint=parseInt(ROLES[p.role].color.slice(1),16);
+        gl.uniform3f(uniforms.accent,(tint>>16)/255,((tint>>8)&255)/255,(tint&255)/255);
+        gl.bindVertexArray(model.vao);
+        if(GUNS[gun].melee){
+            const lateral=sin(step)*speed+.63*max(-1,min(1,swayX*4));
+            const bob=.2*breath-.62*speed*cos(step*2)-1.65*lift+.64*max(-1,min(1,swayY*4));
+            const lower=3*run+31*raise+5*max(work,glow,cast);
+            if(gun===CLUB){
+                // Cross the aim point on the way out, recover below it.
+                const elapsed=GUNS[gun].interval-p.swing+.013;
+                const sweep=ramp(0,.15,elapsed)*(1-ramp(.17,.36,elapsed));
+                const back=bump(.16,.36,elapsed);
+                gl.uniform3f(uniforms.offset,wide*(18+lateral-24*sweep),-15+bob-lower-4*back,9*sweep);
+                gl.uniform3f(uniforms.angles,wide*(.84-2.22*sweep-.14*run),
+                    .68-.59*sweep-.39*back-.12*run-.99*raise,-.24+.97*sweep+.035*lateral);
+            }else{
+                // Spin the links down after release instead of freezing them
+                // between authoritative contact ticks.
+                rev=ease(rev,!stow&&p.swing>0?1:0,24,dt);
+                chain=(chain+dt*rev*153) % 132;
+                gl.uniform1f(uniforms.chain,chain);
+                const buzz=sin(time*147)*rev;
+                gl.uniform3f(uniforms.offset,wide*(29+.68*lateral-4*rev)+6*(1-wide),-29+bob-lower+.24*buzz,4+9*rev);
+                gl.uniform3f(uniforms.angles,wide*(-.22+.02*rev+.03*run),
+                    .65-.16*rev-.08*run-.88*raise+.006*buzz,-.32-.03*rev+.02*lateral);
+            }
+            gl.uniform3f(uniforms.hand,0,0,0);
+            gl.uniform4f(uniforms.pulse,0,0,glow,cast);
+            gl.drawArrays(gl.TRIANGLES,0,model.solid);
+            return;
         }
         // Exact damped rotation, independent of frame rate. Keep momentum
         // between shots so bursts build pressure and release into a short return.
-        const [rate,damping,depth,arc,roll]=motion[p.gun];
+        const [rate,damping,depth,arc,roll]=motion[gun];
         const a=dt*rate,damp=exp(-a*damping),prev=kick;
         kick=damp*(prev*cos(a)+momentum*sin(a));
         momentum=damp*(momentum*cos(a)-prev*sin(a));
@@ -427,13 +722,8 @@ function createHands(canvas) {
             burst=min(1,burst+.32*shots);
         }
         const impact=min(1.65,kick+.18*burst);
-        const [fx,fy,lobes,duration,r,g,b]=flashes[p.gun];
+        const [fx,fy,lobes,duration,r,g,b]=flashes[gun];
         const flash=(1-ramp(.002,duration,shot))*(1-.34*ramp(.025,.08,dt));
-        // Stow the previous model, then present the new one within the
-        // simulation's switch delay. The outgoing display keeps its own charge.
-        const stow=drawTime<.061;
-        const gun=stow?oldGun:p.gun;
-        const raise=stow?ramp(-.007,.061,drawTime):1-ramp(.061,.207,drawTime);
         const swing=ramp(-.009,.074,melee)*(1-ramp(.082,.318,melee));
         // Follow the simulation's progress, including buffs. Ease the left hand
         // and cell home if an attack interrupts the action.
@@ -443,23 +733,11 @@ function createHands(canvas) {
         pull=ease(pull,ramp(.17,.36,loading)*(1-ramp(.46,.72,loading)),38,dt);
         const snap=bump(.69,.81,loading);
         const aim=clamp(ads)*(1-swing)*(1-rotate),free=1-aim;
-        const v=Math.hypot(p.vx,p.vz);
-        speed=ease(speed,p.grounded?min(v/7,1):0,13,dt);
-        const running=v>7.5&&p.grounded&&shot>.19&&melee>.3&&!p.reload;
-        run=ease(run,running?1:0,running?10:32,dt);
-        lift=ease(lift,max(-1,min(1,p.vy*.11)),11,dt);
-        step+=dt*(7+v*.88);
-        swayX=ease(swayX,0,10,dt)+max(-.16,min(.16,lookX));
-        swayY=ease(swayY,0,12,dt)+max(-.13,min(.13,lookY));
         const sprint=run*free;
-        const move=speed*(.18+.82*free)*(1-.53*burst),breath=sin(time*2.4);
+        const move=speed*(.18+.82*free)*(1-.53*burst);
         const bob=sin(step)*move;
-        const glow=bump(0,.68,heal),cast=bump(0,.42,skill);
-        work=ease(work,p.progress>0?1:0,12,dt);
         const reach=max(work,glow,cast)*(1-grasp)*(1-swing);
-        const pump=gun===2?4.4*ramp(.123,.207,shot)*(1-ramp(.216,.325,shot))*(1-grasp)*(1-swing):0;
-        const aspect=width/height,zoom=max(.78,min(1,aspect/1.32));
-        const wide=min(1,aspect/(1.69*zoom));
+        const pump=gun===2?4.4*ramp(.73,.84,loading)*(1-ramp(.87,.968,loading))*(1-swing):0;
         // Move in before lifting, keeping the top of the sight out of the
         // crosshair as the model travels across the centre of the screen.
         const x=wide*((gun===5?13.6:15.75)*free*free-6*sprint+.83*bob-4.3*rotate-9*swing);
@@ -481,11 +759,6 @@ function createHands(canvas) {
         gl.uniform4f(uniforms.plume,fx,fy,lobes,pump);
         gl.uniform3f(uniforms.flameTint,r,g,b);
         gl.uniform1f(uniforms.charge,stow?oldCharge:charge);
-        gl.uniform2f(uniforms.projection,1.68*zoom/aspect,1.68*zoom);
-        const tint=parseInt(ROLES[p.role].color.slice(1),16);
-        gl.uniform3f(uniforms.accent,(tint>>16)/255,((tint>>8)&255)/255,(tint&255)/255);
-        const model=models[gun];
-        gl.bindVertexArray(model.vao);
         gl.drawArrays(gl.TRIANGLES,0,model.solid);
         if(flash>0)gl.drawArrays(gl.TRIANGLES,model.solid,6);
         // Mirror the vertex shader at the muzzle centre. Return the projected

@@ -67,16 +67,16 @@ test('eight action codes share one optional byte with a normal attack, including
     }
 });
 
-test('后期满血按类别省略，受伤蛮冲者和旧散群的实际血量可独立解码',()=>{
-    const v={infectedHp:[104,174,157,418,226,168,151,284]};
+test('绝境后期满血按类别省略，受伤蛮冲者和旧散群的实际血量可独立解码',()=>{
+    const v={infectedHp:[167,278,251,668,362,269,241,455]};
     const enemies=v.infectedHp.map((hp,kind)=>({...actor(kind+1),kind,hp}));
     const full=encodeState(v,enemies);
     assert.equal(full.byteLength,10+Buffer.byteLength(JSON.stringify(v))+7*enemies.length);
-    enemies[0].hp=90;
-    Object.assign(enemies[3],{hp:360.2,y:2,hit:.1,attack:.25,id:99});
+    enemies[0].hp=144;
+    Object.assign(enemies[3],{hp:620.2,y:2,hit:.1,attack:.25,id:99});
     const {actors}=decodeState(encodeState(v,enemies));
-    for(const [i,hp] of [90,174,157,361,226,168,151,284].entries())assert.equal(actors[10*i+6],hp);
-    assert.equal(decodeState(full).actors[36],418);
+    for(const [i,hp] of [144,278,251,621,362,269,241,455].entries())assert.equal(actors[10*i+6],hp);
+    assert.equal(decodeState(full).actors[36],668);
 });
 
 test('actorData reuses transferred storage, rounds capacity up and exposes only active entries',()=>{
@@ -100,7 +100,7 @@ test('reject old and malformed packets before using them as game state',()=>{
     assert.throws(()=>decodeState(legacy),/版本/);
     const current=encodeState({},[actor(999)]);
     const previous=current.slice(0);
-    new DataView(previous).setUint32(0,0x38535455,true);
+    new DataView(previous).setUint32(0,0x41535455,true);
     assert.throws(()=>decodeState(previous),/版本/);
     // The previous decoder rejects lengths above 2 MB.
     assert(new DataView(current).getUint32(0,true)>2000000);
@@ -173,13 +173,21 @@ test('delayed inputs keep sequence and each button edge, while stale and invalid
     assert.equal(a.v.players[0].seq,16);
 });
 
-test('LAN transmits upgrade offers up to 21 and rejects invalid purchase indices',()=>{
+test('LAN passes each cast edge once, never a client-supplied charge or anchor',()=>{
     const {team:[a],controls,tick}=setup();
-    for(const [i,index] of [12,16,21,22,99].entries()){
+    a.act('input',{seq:1,actions:['ult','ult','skill','hook','hook','charge:5400'],charge:5400,hook:{x:200}});
+    tick();tick();
+    assert.deepEqual(controls.flatMap(c=>c.actions),['ult','skill','hook']);
+    assert(!('charge' in controls[0]) && !('hook' in controls[0]));
+});
+
+test('LAN transmits melee upgrades through 27 and rejects invalid purchase indices',()=>{
+    const {team:[a],controls,tick}=setup();
+    for(const [i,index] of [12,16,21,22,27,28,99].entries()){
         a.act('input',{seq:i+1,actions:['buy:'+index]});
         tick();
     }
-    assert.deepEqual(controls.flatMap(c=>c.actions),['buy:12','buy:16','buy:21']);
+    assert.deepEqual(controls.flatMap(c=>c.actions),['buy:12','buy:16','buy:21','buy:22','buy:27']);
 });
 
 test('jitter holds continuous input briefly, then stops without synthesizing another press',()=>{

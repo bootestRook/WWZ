@@ -81,13 +81,14 @@ function createLink(callbacks){
 // Local inputs are sampled at 60 Hz. Reconcile against the server's input
 // acknowledgement without applying an old mouse angle to the local camera.
 function createReplica(world,id){
-    const motion=createMotion(defenceObjects(world.objects)),history=[],pending=[],step=1/60;
-    const replayCuts=createBreachReplay(world.objects,null,motion);
+    const solids=defenceObjects(world.objects),motion=createMotion(solids),trace=createTrace(solids);
+    const history=[],pending=[],step=1/60;
+    const replayCuts=createBreachReplay(world.objects,null,motion,trace);
     let current,seq=0,local,broken=0;
-    let last=0,clock,offset,jitter=0,ox=0,oy=0,oz=0,nextCue=0;
+    let last=0,clock,offset,jitter=0,ox=0,oy=0,oz=0;
     const frames=[];
     function apply(cmd){
-        moveSurvivor(motion,local,cmd,step);
+        if(moveSurvivor(motion,trace,local,cmd,step))return false;
         return local.hp>0&&predictTrigger(local,cmd,step);
     }
     function receive(frame){
@@ -105,7 +106,11 @@ function createReplica(world,id){
         for(let j=0;j<frame.actors.length;j+=10)slots[frame.actors[j]&32767]=j;
         frames.push({frame,slots});
         current=frame;
-        while(broken<v.broken.length)motion.update(world.objects[v.broken[broken++]],[]);
+        while(broken<v.broken.length){
+            const id=v.broken[broken++];
+            motion.update(world.objects[id],[]);
+            trace.remove(id);
+        }
         replayCuts(v.cuts);
         local={...v.players.find(p=>p.id===id)};
         if(!old||!local.hp||!old.hp){
@@ -126,21 +131,19 @@ function createReplica(world,id){
         history.push(cmd);if(history.length>24)history.shift();
         // After 250 ms without an input acknowledgement, let the host
         // resume feedback. It may already have stopped held input.
-        if(!apply(cmd)||seq<nextCue||(seq-local.seq>15&&!cmd.actions?.includes('fire')))return;
-        // Replaying an older snapshot can cross the same discharge twice.
-        // Suppress impossible intervals while allowing fractional cadence.
-        nextCue=seq+Math.max(2,Math.floor(GUNS[local.gun].interval*60*(local.role===0&&local.buff>0?.62:1))-1);
-        const shot={type:'shot',pid:id,gun:local.gun,seq,x:local.x,y:local.y+1.66,z:local.z};
+        if(!apply(cmd)||(seq-local.seq>15&&!cmd.actions?.includes('fire')))return;
+        // Replaying an older snapshot can move a discharge to another input
+        // tick. The weapon and shot number stay the same, even across reloads.
+        const {gun,shotNumber}=local;
+        if(pending.some(a=>a.gun===gun&&a.shotNumber===shotNumber&&seq-a.seq<=24))return;
+        const shot={type:'shot',pid:id,gun,seq,shotNumber,x:local.x,y:local.y+1.66,z:local.z};
         pending.push(shot);
         if(pending.length>16)pending.shift();
         return shot;
     }
     function confirmed(ev){
         if(ev.pid!==id||ev.type!=='shot'||ev.drone)return false;
-        // A burst can move a held shot across several input numbers.
-        // Match in order, allowing for the hold, a queued snapshot and
-        // a sample boundary. Impact feedback always comes from the server.
-        const n=pending.findIndex(a=>a.gun===ev.gun&&Math.abs(a.seq-ev.seq)<=10);
+        const n=pending.findIndex(a=>a.gun===ev.gun&&a.shotNumber===ev.shotNumber);
         if(n<0)return false;
         pending.splice(n,1);
         return true;

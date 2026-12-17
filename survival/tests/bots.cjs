@@ -11,8 +11,8 @@ const root=join(__dirname,'../..');
 const read=file=>readFileSync(join(root,file),'utf8');
 const scripts=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
-const {createSession,deployTeam,actorData,createWayfinder,createBots,CORE}=new Function(
-    source+'\nreturn {createSession,deployTeam,actorData,createWayfinder,createBots,CORE};')();
+const {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS}=new Function(
+    source+'\nreturn {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
 const world=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));
 const fronts=[[0,-78],[-68,-8],[67,-24],[-72,-28]];
@@ -139,17 +139,22 @@ test('target selection favours attackers on the core but reacts to an imminent p
     assert(Math.sin(p.yaw)<-.99);
 });
 
-test('staying in the deployment corner lets the horde break the core despite three bots',()=>{
+test('staying in the deployment corner draws pursuers while three bots defend the core',()=>{
     const s=game(0,false,false),p=s.v.players[0];
-    for(let i=0;i<600*60&&s.v.phase!=='over';i++) s.step();
-    assert(p.hp>0 && !p.kills);
+    let hunted=false,hit=false;
+    for(let i=0;i<600*60&&s.v.phase!=='over';i++){
+        s.step();
+        if(p.pressure && s.v.pursuing)hunted=true;
+        if(hunted && p.hp<100)hit=true;
+    }
+    assert(hunted && hit && !p.kills);
     assert.equal(s.v.phase,'over');
     assert.equal(s.v.gate,0);
 });
 
 test('all defenders contribute to the opening surge but cannot clear it alone',()=>{
     const s=game(0,true,false),[p,...bots]=s.v.players;
-    const pilot=createPilot(s.lanes,s.trace,0,1,createWayfinder);
+    const pilot=createPilot(s.lanes,s.trace,0,1,createWayfinder,GUNS);
     for (let i=0;i<60*225 && s.v.wave===1 && s.v.phase!=='over';i++) {
         s.step([pilot(s.v,p,actorData(s.enemies))]);
     }

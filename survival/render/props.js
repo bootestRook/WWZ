@@ -86,17 +86,21 @@ struct Sprite {
     let kind=p.y.w;
     let center=p.origin.xyz-view.eye.xyz;
     var d=center;
-    if(kind==1. || kind==3. || kind==6. || kind==8. || (kind>=10. && kind<=14.)){
+    if(kind==-3. || kind==1. || kind==3. || kind==6. || kind==8. || (kind>=10. && kind<=14.)){
         d+=uv.x*p.x.xyz+uv.y*p.y.xyz;
-    }else if(kind==2.){ // World-space trail with constant minimum screen width.
+    }else if(kind==2. || kind==-2.){ // World-space trail with constant minimum screen width.
         let axis=p.x.xyz;
         let side=cross(center,axis);
         let right=side/max(.000001,length(side));
         d+=axis*uv.x;
         let pixel=abs(dot(d,view.front.xyz))*2.*view.up.w/view.screen.y;
-        d+=right*uv.y*clamp(p.y.x,1.1*pixel,4.5*pixel);
+        let width=select(vec2f(1.1,4.5),vec2f(2.2,18.),kind==-2.);
+        d+=right*uv.y*clamp(p.y.x,width.x*pixel,width.y*pixel);
     }else if(kind==-1.){ // Acid film, oriented on the ground.
         d+=uv.x*p.x.xyz+uv.y*p.y.xyz;
+    }else if(kind==-4.){ // Keep nearby medical crosses clear of the sight.
+        let radius=min(p.x.x,abs(dot(d,view.front.xyz))*view.up.w*.102);
+        d+=(view.right.xyz*uv.x+view.up.xyz*uv.y)*radius;
     }else if(kind==4.){ // Drops stretch along their projected velocity.
         let axis=p.x.xyz;
         let along=vec2f(dot(axis,view.right.xyz),dot(axis,view.up.xyz));
@@ -130,8 +134,10 @@ fn acidFilm(a:Sprite,uv:vec2f)->vec4f{
 ${bloodShader}
 ${ordnanceShader}
 ${scarShader}
+${abilityShader}
 @fragment fn fade(a:Sprite)->@location(0) vec4f {
     let kind=round(a.position.z);
+    if(kind<=-2.){return abilityLight(a,kind);}
     if(kind==-1.){return acidFilm(a,a.position.xy);}
     let uv=select(a.position.xy,a.linearUV,kind==2.);
     let q=dot(uv,uv);
@@ -200,6 +206,7 @@ ${scarShader}
     const sprite=emit.bind(null,fx);
     const impacts=createImpactEffects(defenceObjects(objects),sprite);
     const rounds=createOrdnance(sprite,stamp,trail,impacts.patch);
+    const abilities=createAbilityEffects(sprite,stamp,trail,roleColor);
     const scars=createScars(objects,sprite,meshes,impacts.patch);
     let eventCursor=0,lastTime=0,match;
     let X,Y,Z,C,S,cargo=0;
@@ -340,10 +347,69 @@ ${scarShader}
                     .061,hair,.03,0,form);
             }
         }
+        function arm(side,hand,elbow,pitch){
+            const shoulder=[side*width*.49,chest+.024,lean];
+            link(shoulder,elbow,.156,cloth,.163,0,form);
+            link(elbow,hand,.113,pants,.126,0,form);
+            box(...shoulder,.174,.157,.179,mark,0,0,lens);
+            box(...hand,.099,.122,.107,ink,0,pitch,form);
+            if(near){
+                box(...elbow,.129,.123,.13,steel,0,0,lens);
+                box(shoulder[0]*1.19,chest-.073,lean-.03,.149,.04,.163,chalk,.1,.32,tube);
+            }
+        }
         let kick=0,swing=0;
-        for(const ev of events)if(ev.pid===p.id&&t-ev.t<.32){
-            if(ev.type==='shot'&&!ev.drone)kick=max(kick,1-(t-ev.t)*8);
-            if(ev.type==='melee')swing=max(swing,sin((t-ev.t)*PI/.32));
+        for(const ev of events)if(ev.pid===p.id&&t-ev.t<.35){
+            const age=t-ev.t;
+            if(ev.type==='shot'&&!ev.drone)kick=max(kick,1-age*8);
+            if(ev.type!=='melee'||down)continue;
+            if(ev.quick){
+                if(!GUNS[p.gun].melee)swing=max(swing,sin(age*PI/.32));
+            }else if(p.gun===CLUB&&ev.gun===CLUB)swing=max(swing,sin(age*PI/.35));
+        }
+        if(p.gun===CLUB){
+            // The wrist leads the sweep, carrying the whole rod across the chest.
+            const pitch=down?-.37:.99-.99*swing+.33*p.pitch,yaw=.42-1.63*swing;
+            const x=.267-.381*swing,y=chest-.157+.087*swing,z=lean-.309-.151*swing;
+            const rod=f=>[x+f*sin(yaw)*cos(pitch),y+f*sin(pitch),z-f*cos(yaw)*cos(pitch)];
+            arm(1,rod(0),[.309-.156*swing,chest-.268+.113*swing,lean-.111-.17*swing],pitch);
+            arm(-1,[-.207,chest-.084,lean-.297],[-.304,chest-.26,lean-.107],.5);
+            link(rod(-.10),rod(.112),.046,ink);
+            link(rod(.109),rod(.661),.041,edge);
+            link(rod(.551),rod(.666),.062,steel);
+            link(rod(.634),rod(.676),.065,edge);
+            link(rod(.083),rod(.126),.055,amber);
+            if(near)link(rod(-.113),rod(-.082),.054,steel);
+            return;
+        }
+        if(p.gun===SAW){
+            const spin=!down&&!p.drawing&&p.swing>0;
+            const pitch=down?-.41:min(.65,max(-.87,.52*p.pitch+(spin?.009*sin(117*t):-.14)));
+            const cp=cos(pitch),sp=sin(pitch);
+            const x=.092,y=chest-.169+(spin?.005*cos(127*t):0),z=lean-(spin?.301:.226);
+            const saw=(f,h=0,u=0)=>[x+u,y+sp*f+cp*h,z-cp*f+sp*h];
+            arm(1,saw(0),[.29,chest-.247,lean-.056],pitch);
+            arm(-1,saw(.24,.166,-.094),[-.235,chest-.212+.096*sp,lean-.223],pitch);
+            link(saw(-.052),saw(.116),.041,ink);
+            box(...saw(.212),.178,.17,.255,orange,0,pitch);
+            box(...saw(.23,-.072),.188,.066,.262,ink,0,pitch);
+            for(const s of pair)link(saw(.23,-.038,.084*s),saw(.24,.166,.112*s),.034,ink);
+            link(saw(.24,.166,-.112),saw(.24,.166,.112),.035,ink);
+            box(...saw(.57),.026,.119,.474,ink,0,pitch);
+            box(...saw(.57),.034,.086,.474,edge,0,pitch);
+            link(saw(.807,0,-.013),saw(.807,0,.013),.118,ink);
+            if(near){
+                link(saw(.807,0,-.017),saw(.807,0,.017),.084,edge);
+                link(saw(.807,0,-.019),saw(.807,0,.019),.026,steel);
+                box(...saw(.433),.036,.026,.121,amber,0,pitch);
+                box(...saw(.34,.104),.205,.074,.02,seal,0,pitch);
+                for(let i=0;i<4;i++)box(...saw(.16+.026*i,.026),.182,.063,.012,ink,0,pitch);
+                for(const s of pair)for(let i=0;i<9;i++){
+                    const f=.377+.048*i+(spin?s*(t*.86%.048-.024):0);
+                    box(...saw(f,.063*s),.036,.017,.022,steel,0,pitch);
+                }
+            }
+            return;
         }
         // The short reload dip, recoil and reach all move both hand targets.
         const reload=p.reload>0?sin(PI*min(1,p.reload/GUNS[p.gun].reload)):0;
@@ -357,16 +423,8 @@ ${scarShader}
         for(const side of pair){
             const upper=side>0,hand=grip(upper?.096:length*.57);
             hand[1]-=upper?.089:.051;hand[0]+=side*.025;
-            const shoulder=[side*width*.49,chest+.024,lean];
             const elbow=[side*width*.69,chest-.226+.17*sp,lean-(upper?.04:.158)];
-            link(shoulder,elbow,.156,cloth,.163,0,form);
-            link(elbow,hand,.113,pants,.126,0,form);
-            box(...shoulder,.174,.157,.179,mark,0,0,lens);
-            box(...hand,.099,.122,.107,ink,0,pitch,form);
-            if(near){
-                box(...elbow,.129,.123,.13,steel,0,0,lens);
-                box(shoulder[0]*1.19,chest-.073,lean-.03,.149,.04,.163,chalk,.1,.32,tube);
-            }
+            arm(side,hand,elbow,pitch);
         }
         box(...grip(length*.38),.072,.112,length*.83,ink,0,pitch);
         box(...grip(length*.65),.089,.081,length*.30,steel,0,pitch);
@@ -689,8 +747,8 @@ ${scarShader}
                 stamp(x+cos(a)*d,y+lift,z+sin(a)*d,.88+.53*lift,
                     i%3===0?0x373330:amber,k*.78);
             }
-        }else if(e.type==='heal'||e.type==='skill'||e.type==='loot'){
-            const tint=e.type==='loot'?amber:roleColor[e.role]||mint,k=1-age/.65;
+        }else if(e.type==='heal'||e.type==='loot'){
+            const tint=e.type==='loot'?amber:mint,k=1-age/.65;
             base(x,y,z);floor(.45+age*3,.45+age*3,k*.85,tint);
             for(let j=0;j<9;j++){
                 const a=j*PI*2/9+age;
@@ -702,7 +760,7 @@ ${scarShader}
         if(!battle)return 0;
         const {v,self}=battle,t=v.time;
         if(t<lastTime||match!==v.match){
-            particles.length=0;eventCursor=0;gait.clear();impacts.reset();scars.reset();
+            particles.length=0;eventCursor=0;gait.clear();impacts.reset();scars.reset();abilities.reset();
             match=v.match;
         }
         lastTime=t;
@@ -714,9 +772,13 @@ ${scarShader}
             if(e.type==='shot'){
                 if(e.hit)impacts.add(e,t,cam,self);
                 particles.push(rounds.prepare(e,t));
+            }else if(e.type==='melee'&&e.hit){
+                impacts.add(e,t,cam,self);
             }else if(e.type==='blast'&&e.pid>=0&&e.radius===8){
                 particles.push(rounds.prepare({...e,blast:[e.x,e.y,e.z,e.radius]},t));
-            }else if(e.type==='blast'||e.type==='pulse'||e.type==='skill'||
+                abilities.add(e);
+            }else if(e.type==='skill'||e.type==='ult')abilities.add(e);
+            else if(e.type==='blast'||e.type==='pulse'||
                 e.type==='heal'||e.type==='loot')particles.push(e);
         }
         while(particles.length&&t-particles[0].t>.65)particles.shift();
@@ -742,6 +804,7 @@ ${scarShader}
             if(p.id!==self)survivor(p,t,v.events,hypot(cam.x-p.x,cam.z-p.z)<18);
             if(p.role===7&&p.buff>0)drone(t);
         }
+        abilities.draw(v,cam,self,visible);
         scars.draw(t,cam,visible,v.broken);
         impacts.draw(t,cam,visible);
         for(const e of particles)effects(e,t-e.t,cam,self,visible);

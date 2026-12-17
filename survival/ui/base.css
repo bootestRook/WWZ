@@ -29,4 +29,5 @@ button:focus-visible{outline:2px solid #58efdf;outline-offset:2px}
  #pad button:active{background:#ffa63d;color:#111}
  #pad button[data-action=fire]{width:65px;height:65px;background:#e26a2ced;font-weight:800}
 }
-@media(pointer:coarse) and (max-width:435px){#pad{zoom:.75}}
+@media(pointer:coarse) and (max-width:490px){#pad{zoom:.75}}
+@media(pointer:coarse) and (max-width:366px){#pad div{width:79px;height:79px;left:6px;bottom:5px}}

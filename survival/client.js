@@ -220,7 +220,7 @@ async function launch(){
     }
     function shortcut(key){
         if(panel){
-            if(key==='escape'||(key==='shop'&&panel==='shop')){
+            if(key==='escape'||(key==='interact'&&panel==='shop')){
                 if(!['over','disconnect'].includes(panel))panelAction('close');
                 return true;
             }
@@ -243,8 +243,11 @@ async function launch(){
             inMap=true;pad.hidden=true;controls.release();map.open(view,player);
             if(local)music.mode('pause');
         }else if(key==='stats')stats.show=!stats.show;
-        else if(key==='shop'){
-            if(player.shop)showPanel('shop');else notice('靠近物资站后可购买补给');
+        else if(key==='interact'){
+            // Rescue/search get the held key. Opening a station consumes
+            // this keydown, so finishing a search never opens a menu.
+            if(player.interact||!player.shop)return false;
+            showPanel('shop');
         }else return false;
         return true;
     }
@@ -341,13 +344,14 @@ async function launch(){
         }
         if(view.phase==='over')finish();
         if(panel==='shop'&&!player.shop)closePanel();
-        const spectate=!player.hp&&!player.down&&!over;
+        const spectate=player.respawn>0&&!over&&view.players.some(q=>q.hp>0);
         const target=spectate?(view.players.find(p=>p.id===following&&p.hp>0)||
             view.players.find(p=>p.hp>0)||player):player;
-        if(spectate&&(watch.hidden||watch.dataset.id!==String(target.id))){
+        if(spectate){
             following=target.id;
-            watch.dataset.id=target.id;
-            watch.textContent='观战　'+target.name+'　·　空格切换　·　下波归队';
+            if(watch.dataset.id!==String(target.id))watch.dataset.id=target.id;
+            const label='观战　'+target.name+'　·　空格切换　·　'+Math.ceil(player.respawn)+' 秒后在附近复活';
+            if(watch.textContent!==label)watch.textContent=label;
         }else if(!spectate&&following>=0){
             controls.setLook(player);following=-1;
         }
@@ -373,7 +377,7 @@ async function launch(){
         hud(view,current,events,ads,dt,stats);
         hands.hidden=target.hp<=0||inMap||over;
         if(!hands.hidden)cam.muzzle=drawHands(current,pause?0:dt,feedback,ads,dx,dy);
-        if(inMap)map.tick(view,current,snapshot.actors);
+        if(inMap)map.tick(view,spectate?player:current,snapshot.actors);
         if(panel)panels.update(view,player,events);
         if(!pause)music.tick(view,current,feedback,dt,snapshot.actors);
         render(cam,view.time,{v:view,actors:snapshot.actors,self:target.id});

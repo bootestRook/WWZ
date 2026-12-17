@@ -112,7 +112,7 @@ function createEconomy(s) {
                 best = d;
             }
         }
-        if (target) p.interact = '按住 E　搜索'+target.name;
+        if (target) p.interact = '按住 F　搜索'+target.name;
         if (!target || !input.use) {
             holds.delete(p.id);
             return;
@@ -184,6 +184,7 @@ function createEconomy(s) {
     function buy(p,index) {
         const offer = SHOP[index];
         if (!offer) return;
+        if (offer.equip!==undefined && GUNS[offer.equip].melee && ROLES[p.role].weapon!==offer.equip) return;
         if (offer.gun!==undefined &&
             (p.primary!==offer.gun || p.upgrades[offer.gun]!==offer.from)) return;
         if (p.cash<offer.cost) return note(p,'物资不足 · 还需 '+(offer.cost-p.cash));
@@ -202,9 +203,9 @@ function createEconomy(s) {
         } else if (index<=5) {
             if (!deploy(p,index)) return note(p,'该防区的'+offer.name+'已满');
             text = FRONTS[v.front]+' · '+offer.name+'已部署';
-        } else if (index<=10) {
-            if (p.primary===index-6) return note(p,'已携带此武器');
-            s.combat.equip(p,index-6);
+        } else if (offer.equip!==undefined) {
+            if (p.primary===offer.equip) return note(p,'已携带此武器');
+            s.combat.equip(p,offer.equip);
         } else if (index===11) {
             if (v.bank>=100) return note(p,'应急蓄能已满');
             v.bank = Math.min(100,v.bank+25);
@@ -284,9 +285,8 @@ function createEconomy(s) {
                 continue;
             }
             p.shop = shops.some(a=>Math.abs(p.y-a.y)<1.9 && (p.x-a.x)**2+(p.z-a.z)**2+(p.y-a.y)**2<=9*9 && s.clear(p,a));
-            // Nearby casualties claim E, not B. A rescue prompt must never
-            // close a teammate's supply station or make it unreachable.
-            if (p.shop && !(p.interact && input.use) && input.actions) for (const action of input.actions) {
+            // A held interaction cannot also submit a purchase.
+            if (p.shop && !input.use && input.actions) for (const action of input.actions) {
                 if (/^buy:\d{1,2}$/.test(action)) {
                     buy(p,Number(action.slice(4)));
                     break;

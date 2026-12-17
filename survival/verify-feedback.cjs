@@ -83,7 +83,7 @@ async function run(){
         await page.locator('button[type=submit]').click();
         await page.locator('.m-line b').waitFor();
         await action('advance');await action('role:0');await action('start');
-        await until(()=>window.state?.ammo===32);
+        await until(()=>window.state?.ammo===GUNS[0].mag);
         if(!await page.evaluate(()=>!!document.pointerLockElement))await page.mouse.click(625,350);
         await until(()=>!!document.pointerLockElement);
         await wait(900);
@@ -106,7 +106,7 @@ async function run(){
         assert.ok(visual.every((x,i)=>x>=0&&x<ack[i]));
         await page.keyboard.press('r');
         await until(()=>state.reload>0);
-        await until(()=>state.ammo===32);
+        await until(()=>state.ammo===GUNS[0].mag);
         await page.mouse.down();await wait(2900);await page.mouse.up();
         await page.mouse.up({button:'right'});await wait(560);
         const {shots,kicks,pings}=await page.evaluate(()=>measure());

@@ -1,9 +1,9 @@
 function createControls(canvas,pad,active,hotkey,settings){
     let yaw=0,pitch=0,kick=0,sway=0,dx=0,dy=0,stickX=0,stickY=0,drag=null;
     const held=new Set(),actions=[];
-    const actionMap={KeyR:'reload',KeyQ:'skill',KeyV:'melee',KeyG:'med',KeyT:'ready',KeyF:'mark',
+    const actionMap={KeyR:'reload',KeyQ:'ult',KeyE:'skill',KeyC:'hook',KeyV:'melee',KeyG:'med',KeyT:'ready',KeyZ:'mark',
         Digit1:'primary',Digit2:'secondary'};
-    const keys={KeyM:'map',KeyB:'shop',KeyP:'stats',Space:'next',Escape:'escape'};
+    const keys={KeyM:'map',KeyF:'interact',KeyP:'stats',Space:'next',Escape:'escape'};
     const coarse=matchMedia('(pointer:coarse)').matches;
     const locked=()=>document.pointerLockElement===canvas;
     function capture(){
@@ -46,7 +46,7 @@ function createControls(canvas,pad,active,hotkey,settings){
         return {yaw:yaw+sway,pitch:clampPitch(pitch+kick),f:+held.has('KeyW')-held.has('KeyS')+stickY,
             r:+held.has('KeyD')-held.has('KeyA')+stickX,
             run:held.has('ShiftLeft')||held.has('ShiftRight')||Math.hypot(stickX,stickY)>.9,
-            aim:held.has('aim'),fire:held.has('fire'),jump:held.delete('Space'),use:held.has('KeyE'),
+            aim:held.has('aim'),fire:held.has('fire'),jump:held.delete('Space'),use:held.has('KeyF'),
             actions:actions.splice(0)};
     }
     addEventListener('keydown',e=>{
@@ -98,21 +98,23 @@ function createControls(canvas,pad,active,hotkey,settings){
         if(!active()||performance.now()-scroll<180)return;
         scroll=performance.now();tap('swap');
     };
-    const buttons=[['fire','开火',78,18],['aim','瞄准',15,14],['KeyE','交互',15,70],
-        ['reload','换弹',147,13],['skill','技能',85,89],['Space','跳',144,69],
-        ['swap','切换',202,15],['med','医疗',202,70],['melee','近战',257,15]];
+    const buttons=[['fire','开火',78,14],['aim','瞄准',15,14],['KeyF','交互',15,76],
+        ['reload','换弹',150,13],['skill','技能',85,87],['Space','跳',150,76],
+        ['swap','切换',205,15],['med','医疗',205,76],['melee','近战',260,15],
+        ['ult','大招',260,76],['hook','钩锁',315,76]];
     pad.innerHTML='<div><i></i></div>'+buttons.map(([a,text,x,y])=>
-        '<button data-action="'+a+'" style="right:'+x+'px;bottom:'+y+'px">'+text+'</button>').join('')+
-        ['暂停','地图','商店','准备'].map((name,i)=>'<button data-action="'+['pause','map','shop','ready'][i]+
+        '<button data-action="'+a+'" aria-label="'+text+'" style="right:'+x+'px;bottom:'+y+'px">'+text+'</button>').join('')+
+        ['暂停','地图','标记','准备'].map((name,i)=>'<button data-action="'+['pause','map','mark','ready'][i]+
             '" style="left:'+(12+i*51)+'px;bottom:127px">'+name+'</button>').join('');
     for(const btn of pad.querySelectorAll('button')){
         const a=btn.dataset.action;
         btn.onpointerdown=e=>{
             e.preventDefault();if(!active())return;
             btn.setPointerCapture(e.pointerId);
-            if(['pause','map','shop'].includes(a)){hotkey(a);return;}
-            if(['KeyE','fire','aim','Space'].includes(a))held.add(a);
-            if(!['KeyE','aim','Space'].includes(a))tap(a);
+            if(['pause','map'].includes(a)){hotkey(a);return;}
+            if(a==='KeyF'&&hotkey('interact'))return;
+            if(['KeyF','fire','aim','Space'].includes(a))held.add(a);
+            if(!['KeyF','aim','Space'].includes(a))tap(a);
         };
         btn.onlostpointercapture=()=>{if(a!=='Space')held.delete(a);};
     }

@@ -10,6 +10,10 @@ const ROLE_MARKS = [
     'M2 5h6m8 0h6M2 19h6m8 0h6M5 5v4l4 2m10-6v4l-4 2M5 19v-4l4-2m10 6v-4l-4-2M9 10h6v4H9z',
 ];
 
+function meleeInput(g,touch){
+    return (g.auto?'按住':touch?'点按':'单击')+(touch?'攻击':'左键');
+}
+
 // The controller owns the room. Only unfinished form fields live here.
 function createMenu(root, send) {
     const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
@@ -27,6 +31,7 @@ function createMenu(root, send) {
         ship:'M6 17l-3-6 9-3 9 3-3 6M6 10V5h12v5M10 5V2h4v3M12 9v8M2 20l5-1 5 1 5-1 5 1',
         signal:'M4 20v-4m5 4v-8m5 8V8m5 12V4',
         surge:'M14 2 4 14h7l-1 8 10-12h-7z',
+        orbit:'M4 9c-6 4 2 9 12 7m-2-3 3 3-3 3M20 15C26 11 18 6 8 8m2 3L7 8l3-3',
         copy:'M8 8h12v13H8zM4 16V4h12', bot:'M5 7h14v12H5zM12 3v4M2 11v4m20-4v4M9 12v2m6-2v2',
         ...ROLE_MARKS,
     };
@@ -46,7 +51,7 @@ function createMenu(root, send) {
         <path d="M170 89h49v14h-49zm18-12h16v47h-16zM225 6h55v118h-28l-3-15h15V21h-24v54l-3 29-6 20h-16l7-26 3-32zM235 39h33v14h-33zm0 34h33v14h-33z"/>
         </g></g><path fill="var(--m-accent)" d="M17 88l81-10-27 6zm125-14 127-16-34 8z"/>
         </svg></h1>`;
-    let m, tab='create', draft;
+    let m, tab='create', draft, preview;
     const button = (key,label,cls='',attrs='') =>
         `<button type="button" data-op="${key}" class="${cls}" ${attrs}>${label}</button>`;
     const toggle = (key,value,label,selected,disabled=false) =>
@@ -83,7 +88,7 @@ function createMenu(root, send) {
             ${DIFFICULTIES.map((name,i)=>toggle('difficulty',i,
                 '<span class="m-rank">'+'<i></i>'.repeat(i+1)+'</span>'+name,i===m.difficulty,!host)).join('')}
         </div>${rule('bots','bot','电脑队友补位')}
-        ${rule('surge','surge','千人潮<small>首波千人 · 命中触发脉冲</small>')}`;
+        ${rule('surge','surge','千人潮<small>首波千人 · 脉冲仅限尸潮</small>')}`;
     }
     function roster(compact) {
         const room=m.room;
@@ -123,6 +128,31 @@ function createMenu(root, send) {
                 ${action('advance',host?'选择角色':'等待房主选图',!host)}`}
         </div>${m.room?roster(false):''}`;
     }
+    function detail(kind,index) {
+        const ult=kind==='ult', info=ult?HEROES[index]:ROLES[index];
+        const title=ult?info.ult:`${info.skill}<small>冷却 ${info.cool} 秒</small>`;
+        return `<div class="m-detail" style="--skill-color:${info.color}">
+            <div class="m-emblem">${abilityIcon(kind,index)}<kbd>${ult?'Q':'E'}</kbd></div>
+            <div><h3>${title}</h3>
+            <p>${info.desc}</p></div></div>`;
+    }
+    function weapon(g) {
+        const blast=g.blast?.[0];
+        const mode=g.melee?meleeInput(g,matchMedia('(pointer:coarse)').matches):g.mag===1?'单发装填':g.auto?'全自动':'半自动';
+        const hit=g.melee?'无需弹药':blast?`爆心 ${blast.power} · 半径 ${blast.radius} 米`:`最多命中 ${g.pierce+1} 个目标`;
+        const stat=(label,value)=>`<div><dt>${label}</dt><dd>${value}</dd></div>`;
+        const stats=g.melee?
+            [stat('单次伤害',g.damage[0]),stat('间隔 (秒)',g.interval),stat('距离 (米)',g.range),stat('目标上限',g.targets)]:
+            [stat('单发伤害',g.damage[0]+(g.pellets>1?' × '+g.pellets:'')),stat('射速 (发/分)',Math.round(60/g.interval)),
+                stat('弹匣 / 备弹',g.mag+' / '+g.stock),stat(g.mag===1?'装填 (秒)':'换弹 (秒)',g.reload)];
+        return `<section class="m-weapon" aria-label="起始武器">
+            <h3>${g.name} ${TIERS[0]}<small>${mode} · ${hit}</small></h3>
+            <div class="m-model" aria-label="${g.name}模型，拖动旋转" role="img">
+                <span>${icon('orbit')}拖动旋转</span>
+            </div>
+            <dl>${stats.join('')}</dl>
+        </section>`;
+    }
     function hero() {
         const h=HEROES[m.hero], r=ROLES[m.role], room=m.room;
         const team=room?.players, self=team?.find(p=>p.id===m.id);
@@ -135,14 +165,15 @@ function createMenu(root, send) {
                 <div class="m-heroes" role="group" aria-label="选择角色">
                     ${HEROES.map((hero,i)=>toggle('hero',i,`<img src="${faces[i]}" alt="${hero.name}">`,m.hero===i)).join('')}
                 </div>
+                ${detail('ult',m.hero)}
             </div>
             <div class="m-loadout">
                 <h2>选择职业</h2>
                 <div class="m-jobs" role="group" aria-label="选择职业">
                     ${ROLES.map((role,i)=>toggle('role',i,icon(i)+role.name,m.role===i)).join('')}
                 </div>
-                <div class="m-detail"><h3>${icon(m.role)}${r.skill}<small>冷却 ${r.cool} 秒</small></h3>
-                    <p>${r.desc}</p><div class="m-primary">起始武器 <strong>${GUNS[r.weapon].name}</strong></div></div>
+                ${detail('skill',m.role)}
+                ${weapon(GUNS[r.weapon])}
                 <div class="m-launch">
                     ${room?button('ready',self?.ready?'取消准备':'准备',host?'m-ready':'m-go'):''}
                     ${(!room || host)?action('start',waiting?'等待队友':'开始游戏',waiting):''}
@@ -166,6 +197,10 @@ function createMenu(root, send) {
         root.classList.toggle('m-enter',changing);
         root.innerHTML=header()+({home,map,hero}[m.screen]())+
             '<div class="m-message" role="status"></div>';
+        if(m.screen==='hero'){
+            preview??=createWeaponPreview();
+            preview(root.querySelector('.m-model'),ROLES[m.role].weapon);
+        }
         root.querySelector('.m-message').textContent=m.busy?'正在连接…':m.error||'';
         if(m.busy) {
             for(const el of root.querySelectorAll('button:not(.m-back),input'))el.disabled=true;

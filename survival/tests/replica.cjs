@@ -6,7 +6,7 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {createRooms}=require('../lan/rooms.cjs');
-const sim='catalog wire lanes trace surfaces breach combat horde economy bots session'.split(' ').map(p=>'survival/sim/'+p+'.js');
+const sim='catalog wire lanes trace surfaces breach combat navigation horde economy bots pursuit respawn session'.split(' ').map(p=>'survival/sim/'+p+'.js');
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...sim,'survival/link.js']
     .map(p=>readFileSync(join(__dirname,'../..',p),'utf8')).join('\n');
 const game=new Function(source+'\nreturn {createReplica,createSession,decodeState,encodeState,deployTeam,GUNS,FRAME_MAGIC}')();

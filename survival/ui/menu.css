@@ -122,42 +122,74 @@
 
 /* Character art is part of the stage, separate from class and loadout. */
 #menu[data-page="hero"]{
+    padding-block:clamp(10px,2.6vh,42px);
+    font-size:clamp(14px,min(1.12vw,2vh),21px);
     background:linear-gradient(90deg,#06151dd1 0%,#09222b66 27%,#07161cea 67%,#041117f5 100%),
                linear-gradient(#06131bc4,transparent 24%,#051820dd);
 }
-#menu .m-select{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,37vw,760px);
+#menu .m-select{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(400px,39vw,840px);
     grid-template-rows:1fr auto;column-gap:4vw;align-items:center}
-#menu .m-person{position:relative;isolation:isolate;height:100%;display:flex;align-items:center;justify-content:space-between;
+#menu .m-person{position:relative;isolation:isolate;height:100%;display:grid;
+    grid-template-columns:auto minmax(0,1fr);grid-template-rows:1fr auto;align-items:center;
     background:radial-gradient(ellipse at 54% 52%,color-mix(in srgb,var(--m-paint) 32%,transparent),transparent 66%)}
 #menu .m-portrait{position:absolute;z-index:-1;left:55%;bottom:0;width:95%;height:97%;transform:translateX(-50%);
     object-fit:contain;object-position:center bottom;filter:drop-shadow(0 0 22px #001015aa);
     mask-image:linear-gradient(black 58%,transparent 98%)}
-#menu .m-heroes{order:-1;display:flex;flex-direction:column;gap:1.05vh}
+#menu .m-heroes{grid-area:1/1/3/2;display:flex;flex-direction:column;gap:1.05vh}
 #menu .m-heroes button{width:clamp(56px,min(6.2vw,10.2vh),120px);aspect-ratio:1;background:#0b1c23e3;overflow:hidden}
 #menu .m-heroes img{width:100%;height:100%;object-fit:cover;object-position:50% 15%}
 #menu .m-heroes button[aria-pressed="false"]:not(:hover) img{filter:grayscale(.6) brightness(.73)}
 #menu .m-heroes button[aria-pressed="true"]{border-width:3px;background:#3a4744}
-#menu .m-ident{align-self:flex-end;max-width:74%;width:26em;margin:0 auto 5vh;padding-inline:1.2em;
+#menu .m-ident{align-self:end;margin:0 1em 2vh 3vw;max-width:31em;
     text-shadow:0 2px 4px #02151b,0 0 12px #02151b}
 #menu .m-ident .m-label{color:var(--m-paint);font-weight:900}
 #menu .m-ident h1{margin:.08em 0 .17em}
-#menu .m-ident p{font-size:.98em;font-weight:600}
-#menu .m-loadout{padding:2.7vh 0;display:grid;gap:clamp(16px,3.6vh,62px)}
+#menu .m-ident p{font-size:.98em;font-weight:600;text-wrap:pretty}
+#menu .m-loadout{padding:1.5vh 0;display:grid;gap:clamp(10px,2.1vh,36px)}
 #menu .m-jobs{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
-#menu .m-jobs button{min-height:clamp(66px,10vh,135px);flex-direction:column;gap:.45em}
-#menu .m-jobs svg{width:1.6em;height:1.6em}
-#menu .m-detail{padding-block:clamp(12px,2.7vh,55px);border-block:1px solid var(--m-line)}
-#menu .m-detail h3{display:flex;align-items:center;gap:.62em;font-size:1.35em;color:var(--m-accent)}
-#menu .m-detail small{margin-left:auto;font-weight:600;font-size:.67em;color:var(--m-fade)}
-#menu .m-detail p{margin:.65em 0}
-#menu .m-primary{color:var(--m-fade);font-size:.95em}
-#menu .m-primary strong{margin-left:.65em;color:var(--m-mint)}
+#menu .m-jobs button{min-height:clamp(53px,8.4vh,105px);flex-direction:column;gap:.16em}
+#menu .m-jobs svg{width:1.47em;height:1.47em}
+#menu .m-detail{display:flex;gap:1.2em;align-items:center;min-height:5.6em;
+    padding:.62em .9em .72em;color:var(--skill-color);
+    background:linear-gradient(90deg,color-mix(in srgb,var(--skill-color) 14%,#06151df2),#0a1d2580)}
+#menu .m-person .m-detail{margin:0 0 3vh 2vw;background:linear-gradient(90deg,
+    color-mix(in srgb,var(--skill-color) 16%,#06151dfc),#07151de6 40%,#07151d7a)}
+#menu .m-detail>div:last-child{flex:1;min-width:0}
+#menu .m-emblem{position:relative;width:3.35em;height:3.35em;flex:none;display:grid;place-items:center;
+    border:1px solid;box-shadow:inset 0 0 .9em color-mix(in srgb,currentColor 24%,transparent);
+    border-radius:50%;background:#081923bf}
+#menu .m-emblem svg{width:2.32em;height:2.32em;filter:drop-shadow(0 0 .25em color-mix(in srgb,currentColor 32%,transparent))}
+#menu .m-emblem kbd{position:absolute;right:-.25em;bottom:-.25em;width:1.22em;text-align:center;
+    font:800 1em/1.25 Consolas,monospace;background:var(--skill-color);color:var(--m-bg);border-radius:2px}
+#menu .m-detail h3,#menu .m-weapon h3{display:flex;flex-wrap:wrap;align-items:center;gap:.2em .7em;font-size:1.28em}
+#menu .m-detail small,#menu .m-weapon small{margin-left:auto;font-weight:600;font-size:.7em;color:var(--m-fade)}
+#menu .m-detail p{margin-top:.35em;line-height:1.5;font-size:.94em;text-wrap:pretty}
+#menu .m-weapon{border-block:1px solid var(--m-line);padding:.8em 0}
+#menu .m-weapon h3{color:var(--m-mint)}
+#menu .m-model{position:relative;height:clamp(116px,20vh,310px);margin:.5em 0;
+    background:radial-gradient(ellipse at center,#69a6b04a,transparent 72%),
+        repeating-linear-gradient(90deg,#96ccd10b 0 1px,transparent 1px 6.25%),
+        repeating-linear-gradient(#96ccd108 0 1px,transparent 1px 20%)}
+#menu .m-model canvas{display:block;cursor:grab;touch-action:pan-y;width:100%;height:100%;
+    filter:drop-shadow(0 .55em .3em #0209087d)}
+#menu .m-model canvas:active{cursor:grabbing}
+#menu .m-model span{position:absolute;bottom:0;right:0;display:flex;align-items:center;
+    font-size:.79em;color:var(--m-fade);gap:.4em;pointer-events:none}
+#menu .m-weapon dl{display:grid;grid-template-columns:repeat(4,1fr);text-align:center;margin:0}
+#menu .m-weapon dl div+div{border-left:1px solid var(--m-line)}
+#menu .m-weapon dt{font-size:.85em;color:var(--m-fade)}
+#menu .m-weapon dd{font:700 1.32em/1.25 Consolas,monospace;margin:.14em 0 0}
+#menu :where(.m-select:has(.m-mini)) .m-loadout{gap:1.2vh;padding-block:.8vh}
+#menu :where(.m-select:has(.m-mini)) .m-jobs button{min-height:clamp(48px,7.4vh,98px)}
+#menu :where(.m-select:has(.m-mini)) .m-model{height:clamp(98px,17vh,275px)}
+#menu :where(.m-select:has(.m-mini)) .m-weapon{padding:.6em 0}
 #menu .m-launch{display:flex;gap:.55em}
 #menu .m-launch .m-go{flex:2;min-width:0}
-#menu .m-mini{grid-column:1/-1;width:100%;padding:.6em 0 0;background:none;border-top:1px solid var(--m-line)}
+#menu .m-mini{grid-column:1/-1;width:100%;padding:.4em 0 0;background:none;border-top:1px solid var(--m-line)}
 #menu .m-mini .m-invite{display:none}
 #menu .m-mini .m-line{font-size:.95em}
-#menu .m-mini .m-roster{grid-template-columns:repeat(4,1fr);margin-top:.5em}
+#menu .m-mini .m-copy{padding-block:.23em}
+#menu .m-mini .m-roster{grid-template-columns:repeat(4,1fr);margin-top:.4em}
 #menu .m-mini .m-player{font-size:.93em}
 #menu .m-mini .m-player img{width:3em;height:3em}
 @media (prefers-reduced-motion:no-preference){
@@ -167,8 +199,12 @@
 @media(max-width:960px) {
     #menu{--m-edge:4vw}
     #menu .m-select{grid-template-columns:minmax(0,1fr) 46%;column-gap:2vw}
-    #menu .m-person{max-height:72vw}
-    #menu .m-ident{padding:0;margin:0 0 2vh auto}
+    #menu .m-person{max-height:85vw}
+    #menu .m-portrait{object-position:center top}
+    #menu .m-ident{padding:0;margin:0 0 2vh 2vw}
+    #menu .m-weapon dd{font-size:1.17em}
+    #menu .m-detail{gap:.9em;padding:.5em .6em}
+    #menu .m-detail small,#menu .m-weapon small{font-size:.69em}
     #menu .m-mini .m-player img{display:none}
     #menu .m-mini .m-player{padding:.4em .6em}
     #menu .m-line{font-size:.88em}
@@ -194,35 +230,46 @@
     #menu[data-page="map"] .m-team{align-self:start;width:100%;padding:.8em;max-width:400px}
     #menu .m-player img{width:2.6em;height:2.6em}
     #menu .m-select{display:flex;flex-direction:column;justify-content:center;align-items:stretch}
-    #menu .m-person{height:clamp(195px,31svh,350px);flex-shrink:0}
-    #menu .m-portrait{width:67%;left:67%}
+    #menu[data-page="hero"]{padding-block:8px}
+    #menu .m-person{height:auto;max-height:none;flex-shrink:0;grid-template-columns:1fr;
+        grid-template-rows:clamp(148px,22svh,240px) auto}
+    #menu .m-portrait{grid-area:1/1/2/2;width:67%;left:67%}
     #menu .m-ident{align-self:center;max-width:48%;padding:0;margin:0;font-size:.88em}
     #menu .m-ident h1{font-size:34px}
     #menu .m-ident p{line-height:1.5}
-    #menu .m-heroes{position:absolute;right:0;bottom:0;flex-direction:row;gap:4px}
+    #menu .m-heroes{grid-area:1/1/2/2;position:absolute;right:0;bottom:0;flex-direction:row;gap:4px}
     #menu .m-heroes button{min-height:0;width:clamp(38px,11vw,64px)}
-    #menu .m-loadout{gap:10px;padding:1.3em 0 .75em}
+    #menu .m-loadout{gap:9px;padding:.75em 0}
     #menu .m-loadout h2{font-size:20px}
     #menu .m-jobs button{min-height:52px;gap:3px;font-size:13px}
     #menu .m-jobs svg{width:1.3em;height:1.3em}
-    #menu .m-detail{padding:.65em 0}
-    #menu .m-detail p{margin:.4em 0}
-    #menu .m-detail h3{font-size:1.18em}
+    #menu .m-person .m-detail{margin:.4em 0 0}
+    #menu .m-detail{font-size:13px}
+    #menu .m-detail h3,#menu .m-weapon h3{font-size:16px}
+    #menu .m-model{height:clamp(95px,30vw,150px)}
+    #menu .m-weapon{padding:.5em 0}
+    #menu .m-weapon dd{font-size:1.06em}
+    #menu .m-launch button{min-height:46px}
     #menu .m-mini{order:-1;margin-top:1vh}
     #menu .m-mini .m-roster{grid-template-columns:repeat(2,1fr)}
     #menu .m-mini small{display:none}
+    #menu :where(.m-select:has(.m-mini)) .m-person{grid-template-rows:clamp(118px,16svh,185px) auto}
+    #menu :where(.m-select:has(.m-mini)) .m-loadout{gap:6px;padding:.5em 0}
+    #menu :where(.m-select:has(.m-mini)) .m-jobs button{min-height:44px;flex-direction:row}
+    #menu :where(.m-select:has(.m-mini)) .m-model{height:clamp(86px,11.6vh,130px)}
 }
 @media(max-height:650px) and (min-width:761px), (max-height:520px) and (min-width:590px) {
     #menu{--m-edge:4vw;padding-block:10px;font-size:14px}
+    #menu[data-page="hero"]{padding-block:6px;font-size:13px}
     #menu .m-mode{margin:1vh 0 4vh}
     #menu .m-home{width:clamp(214px,53vh,345px);padding-block:1vh}
     #menu .m-home nav{width:100%}
     #menu .m-choice{min-height:42px;font-size:18px}
     #menu .m-settings{margin-top:1vh}
-    #menu .m-loadout{gap:10px;padding-block:12px}
-    #menu .m-jobs button{min-height:52px;gap:3px}
-    #menu .m-detail{padding:10px 0}
-    #menu .m-detail p{margin:.4em 0}
+    #menu .m-loadout{gap:clamp(4px,1.25vh,8px);padding-block:6px}
+    #menu .m-jobs button{min-height:40px;gap:.32em;flex-direction:row}
+    #menu .m-detail{font-size:13px;min-height:4.8em;padding-block:.4em}
+    #menu .m-weapon{padding:.4em 0}
     #menu .m-ident{font-size:.9em}
     #menu .m-map{padding:1vh 0}
     #menu .m-map>p{margin:.45em 0 1em}
@@ -255,22 +302,28 @@
     #menu .m-mini .m-player{flex-direction:column;gap:0;align-items:stretch}
     #menu .m-mini .m-player>span{margin:0}
     #menu .m-mini .m-roster{margin:0}
-    #menu .m-loadout{gap:6px;padding:7px 0}
-    #menu .m-loadout h2{font-size:18px}
-    #menu .m-jobs button{min-height:40px;font-size:12px}
+    #menu .m-loadout{gap:5px;padding:3px 0}
+    #menu .m-loadout h2{display:none}
+    #menu .m-jobs button{min-height:32px;font-size:12px}
     #menu .m-jobs svg{height:1.25em;width:1.25em}
-    #menu .m-detail{padding-block:5px}
-    #menu .m-detail h3{font-size:15px}
-    #menu .m-detail p{margin:.15em 0;line-height:1.6}
+    #menu .m-detail{font-size:12px;min-height:4.3em}
+    #menu .m-detail h3,#menu .m-weapon h3{font-size:15px}
+    #menu .m-detail p{margin:.16em 0;line-height:1.4;font-size:1em}
+    #menu .m-model{height:22vh;margin:.2em 0}
+    #menu .m-weapon dd{font-size:1.08em;margin-top:.1em}
+    #menu .m-weapon{padding:.2em 0}
+    #menu .m-launch button{min-height:34px}
     #menu .m-go{min-height:36px;padding-block:4px;font-size:16px}
     #menu[data-page="map"]:has(.m-team){grid-template-columns:1fr 43%}
 }
 @media(max-width:589px) and (max-height:759px) {
     #menu{padding-block:8px;--m-height:40px}
-    #menu .m-person{height:28vh;min-height:145px}
-    #menu .m-loadout{gap:7px;padding:.5em 0}
-    #menu .m-jobs button{min-height:45px}
-    #menu .m-detail{padding:.4em 0}
+    #menu .m-person{grid-template-rows:clamp(118px,17.5svh,138px) auto}
+    #menu .m-loadout{gap:5px;padding:.45em 0}
+    #menu .m-jobs button{min-height:40px;flex-direction:row}
+    #menu .m-model{height:clamp(85px,13vh,105px);margin:.3em 0}
+    #menu .m-detail{min-height:4.7em}
+    #menu .m-weapon{padding:.3em 0}
     #menu .m-detail p{margin:.2em 0}
     #menu .m-go{min-height:44px}
     #menu .m-team .m-player{font-size:.9em}

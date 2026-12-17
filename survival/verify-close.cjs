@@ -33,7 +33,7 @@ async function profile(page){
                         actors[i+3]=-254.85-row*.76+.3*Math.sin(6.5*time+.6*col);
                         actors[i+9]=Math.max(0,.26*Math.sin(3.2*time-k));
                     }
-                    const battle={v:{items:[],players:[],events:[],time,broken:[]},actors,self:1000};
+                    const battle={v:{items:[],players:[],events:[],fields:[],time,broken:[]},actors,self:1000};
                     packet={...packet,cam,auto:false,h:innerHeight,time,battle};
                 }
                 super.postMessage(packet,transfer);

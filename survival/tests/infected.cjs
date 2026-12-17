@@ -10,7 +10,7 @@ const source=['cpu/scene.js','cpu/infected.js','cpu/rush.js','survival/render/cr
     .map(name=>readFileSync(join(__dirname,'../..',name),'utf8')).join('\n');
 const build=runInThisContext('(createInfectedBatch=>{'+source+
     '\nreturn {createBattleDraw}})');
-const frameCounts=[32,32,32,34,34,41,34,32,34,32,32];
+const frameCounts=[42,42,42,34,34,41,34,32,34,32,32];
 
 test('六种命中有独立反应，衣物血迹跟随角色，正反向倒地和重开不串状态',()=>{
     let packet;
@@ -99,6 +99,13 @@ test('攀爬仅看动作阶段。远近模型和死亡首帧延续同一姿势�
         }
     }
     assert.equal(frame(6,3.7)[3],33);
+    // Ordinary runners share the phase byte with the leaper, not its poses.
+    for(let i=0;i<16;i++){
+        const code=4+i/16,near=frame(0,code);
+        assert.deepEqual(frame(0,code,-150),near);
+        if(i<11)assert(near[2]>=32&&near[2]<40&&near[3]>=32&&near[3]<40&&near[6]===1);
+    }
+    assert(frame(0,4.999)[6]<.02);
     frame(7,0,-5,111);
     assert.equal(skin,9);
     frame(7,0,-5,110);
@@ -108,6 +115,13 @@ test('攀爬仅看动作阶段。远近模型和死亡首帧延续同一姿势�
     draw(null,{x:0,y:1.66,z:-5},v.time,()=>true,{v,actors:[]});
     assert.deepEqual(pose.slice(0,2),leap.slice(2,4));
     assert(Math.abs(pose[4]-leap[5])<.001);
+    v.time=0;v.events=[];
+    const crawl=frame(0,4.35);
+    v.events.push({type:'kill',id:1,t:v.time,eid:1,x:0,y:0,z:0,yaw:0,scale:1,kind:0});
+    draw(null,{x:0,y:1.66,z:-5},v.time+=.08,()=>true,{v,actors:[]});
+    assert.deepEqual(pose.slice(0,2),crawl.slice(2,4));
+    assert.equal(pose[2],24);
+    assert.equal(pose[3],24);
 });
 
 test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏低时鞋底贴地',()=>{
@@ -141,6 +155,22 @@ test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏�
             }
             const height=(f,part,row)=>frames[f].v[3*(part.start+row*part.n)+1];
             const head=f=>height(f,rig.head,8);
+            if(skins<=3){
+                // Probe every vertex at maximum runner scale. Linear in-between
+                // poses are bounded by these same keys on all four LODs.
+                for(let f=32;f<40;f++){
+                    const {v}=frames[f];
+                    let ceiling=0,floor=Infinity,width=0;
+                    for(let i=1;i<v.length;i+=3){
+                        ceiling=Math.max(ceiling,v[i]);
+                        floor=Math.min(floor,v[i]);
+                        width=Math.max(width,Math.abs(v[i-1]));
+                    }
+                    assert(ceiling*1.06+.003<.78&&Math.abs(floor)<.001);
+                    assert(.42+width*1.06*1.09<.78);
+                }
+                assert(head(32)<head(40)&&head(40)<head(41)&&head(41)<head(29));
+            }
             assert(head(31)<head(16)-.32);
             for(const [side,[,,arm]] of rig.pairs.entries())
                 assert(height(18+side,arm,16)>height(19-side,arm,16)+.25);

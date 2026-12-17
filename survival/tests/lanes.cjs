@@ -171,6 +171,12 @@ for(const {name,front,seed,points} of cases){
         for(;frame<120*60 && (v.sent<v.quota || enemies.length);frame++){
             v.time=frame/60;
             horde.tick(1/60);
+            // Release the final locked runners by downing their targets.
+            // They must physically return and traverse the rest of the lane.
+            if(points && v.sent===v.quota && enemies.length && enemies.every(e=>e.target)){
+                assert(enemies.length<=8*v.players.length);
+                for(const p of v.players)p.hp=0;
+            }
             for(const e of enemies){
                 routes.add(e.lane);
                 const arrived=e.siege && !e.trail && (e.x-CORE.x)**2+(e.z-CORE.z)**2<4**2;

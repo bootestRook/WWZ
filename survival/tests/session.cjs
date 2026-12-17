@@ -12,8 +12,8 @@ const root=join(__dirname,'../..');
 const read=path=>readFileSync(join(root,path),'utf8');
 const scripts=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
-const {createSession,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS}=new Function(
-    source+'\nreturn {createSession,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS};')();
+const {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS}=new Function(
+    source+'\nreturn {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
 const world=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));
 
@@ -59,6 +59,47 @@ function checkWire(s){
         assert(Math.abs(actors[a+7]-e.scale)<.01);
     }
 }
+
+test('绝境整备期七只散群，医疗兵飞鱼六发只击倒首只，近卫破围可控场',()=>{
+    for(const surge of [false,true])for(const action of ['fire','skill']){
+        const role=action==='skill'?6:1;
+        const s=createSession(world,{players:[{id:0,role,hero:0,name:ROLES[role].name}],difficulty:2,surge,seed:883});
+        const {v}=s,p=v.players[0];
+        assert.equal(p.gun,role===6?6:1);
+        // Move only the shooter. Use a real ground-level pack and the closest
+        // body on its south edge, with a six-metre unobstructed lane.
+        const groups=Map.groupBy(s.enemies,e=>e.roamer);
+        let group,target,spot;
+        for(const [pack,members] of groups){
+            if(pack.y!==0 || members.length!==7)continue;
+            const front=members.reduce((a,b)=>a.z>b.z?a:b);
+            const from={x:front.x,y:front.y,z:front.z+6};
+            if(!s.clear(from,front)||Math.abs(s.trace(from.x,1.9,from.z,0,-1,0,2.4)-1.9)>.05)continue;
+            group=members; target=front; spot=from;
+            break;
+        }
+        assert(group && group.every(e=>e.hp===144));
+        if(action==='skill'){
+            relocate(p,target.roamer);
+            s.step({0:{actions:['skill']}});
+            assert(group.every(e=>e.hp===28 && e.stun>0 && e.repel>0));
+            assert.equal(v.roamKills,0);
+        }else{
+            relocate(p,spot);
+            const inputs={0:{fire:true,aim:true,yaw:0,pitch:Math.atan2(1-1.66,6)}};
+            run(s,15,inputs);
+            assert.equal(target.hp,48);
+            assert.equal(v.roamKills,0);
+            assert(!v.events.some(e=>e.type==='pulse'));
+            run(s,9,inputs);
+            assert.equal(p.ammo,GUNS[1].mag-6);
+            assert.equal(target.hp,0);
+            assert.equal(v.roamKills,1);
+            assert(group.every(e=>e===target||e.hp===144));
+        }
+        assert.equal(v.phase,'prep');
+    }
+});
 
 test('solo movement, shooting, reload, skill cooldown and inventory',()=>{
     const s=atStation(session()), [p]=s.v.players;
@@ -112,7 +153,7 @@ test('two players can buy independently but can only collect one shared crate on
     checkWire(s);
 });
 
-test('four seats vote to start, revive manually and with the medical skill, then wipe',()=>{
+test('four seats vote, rescue manually and medically, then respawn after a wipe',()=>{
     const s=atStation(session(4)), [first,medic,target,helper]=s.v.players;
     s.step({0:{actions:['ready']}});
     run(s,100);
@@ -131,17 +172,169 @@ test('four seats vote to start, revive manually and with the medical skill, then
     run(s,182);
     checkWire(s);
     for(const p of s.v.players)s.hurt(p,1000,null);
+    assert(s.v.players.every(p=>p.respawn===30 && !p.down));
+    run(s,30*60-1);
+    assert(s.v.players.every(p=>!p.hp && p.respawn>0));
+    s.step();
+    assert(s.v.players.every(p=>p.hp===100 && !p.respawn));
+    assert.equal(s.v.phase,'wave');
+    assert(s.v.gate>0);
+    s.v.gate=0;
     s.step();
     assert.equal(s.v.phase,'over');
-    assert(s.v.gate>0 && s.v.reason);
+    assert.equal(s.v.reason,'供能核心被摧毁');
     const ended=JSON.stringify(s.view());
     s.step({0:{actions:['ready']}});
     assert.equal(JSON.stringify(s.view()),ended);
 });
 
+test('据点外按相邻玩家连通分组，独立楼层、电脑和据点内玩家不叠加',()=>{
+    const players=[120,160,200,155].map((x,id)=>({id,x,y:id===3?5:0,z:-200,hp:100}));
+    const v={players,difficulty:2,wave:1,time:1};
+    const review=createPursuit({v,enemies:[],rand:()=>.99,trace:()=>2});
+    const check=(...counts)=>{
+        v.time+=1;
+        review();
+        assert.deepEqual(players.map(p=>p.pressure),counts);
+    };
+    check(44,44,44,20);
+    players.reverse();
+    check(20,44,44,44);
+    players[0].bot=true;
+    players[2].hp=0;
+    check(0,20,0,20);
+    players[1].x=150;
+    check(0,30,0,30);
+    Object.assign(players[3],{x:0,z:-75});
+    check(0,20,0,0);
+});
+
+test('四档追击规模均能抽到上下限，普通偏低、困难均匀、绝境偏高',()=>{
+    for(const [n,[lo,hi]] of [[12,20],[20,30],[32,44],[46,60]].entries()){
+        const players=Array.from({length:n+1},(_,id)=>({id,x:id,y:0,z:-200,hp:100}));
+        for(const difficulty of [0,1,2]){
+            const v={players,difficulty,wave:1,time:1};
+            const draws=[0,0,.999,.999,.5,0,.5,.999];
+            const review=createPursuit({v,enemies:[],rand:()=>draws.shift(),trace:()=>2});
+            const mid=(lo+hi)/2;
+            for(const value of [lo,hi,difficulty===0?lo:mid,difficulty===2?hi:mid]){
+                v.time+=4;
+                review();
+                assert(players.every(p=>p.pressure===value));
+            }
+        }
+    }
+});
+
+test('绝境实图持续补充，回防停止增援但已锁定者不撤追，不影响主潮',()=>{
+    for(const [i,[lo,hi]] of [[12,20],[20,30],[32,44],[46,60]].entries()){
+        const s=session(i+1,false,883,2), {v}=s, leader=v.players[0];
+        s.horde.repopulate([]);
+        for(const p of v.players)Object.assign(p,{x:leader.x+p.id*1.5,y:0,z:leader.z,shield:5000});
+        const attackers=()=>s.enemies.filter(e=>e.pursuer && e.target);
+        run(s,3);
+        assert.equal(v.pursuing,0);
+        v.left=1/60;
+        // The exits feed their two lanes in sequence. Allow the rear ranks
+        // to reach the street before checking the whole group's budget.
+        run(s,360);
+        const hunters=attackers(),cap=leader.pressure;
+        assert(cap>=lo && cap<=hi && v.players.every(p=>p.pressure===cap));
+        assert(hunters.length>=lo && hunters.length<=cap);
+        assert(hunters.every(e=>e.maxHp===144));
+        assert.equal(s.enemies.find(e=>e.lane && !e.kind).maxHp,144);
+        assert.equal(v.sent,v.alive);
+        checkWire(s);
+        for(const e of hunters)s.horde.damage(e,1000,leader);
+        assert.equal(v.pursuitKills,hunters.length);
+        assert.equal(v.roamKills,0);
+        run(s,150);
+        assert(attackers().length>0 && attackers().every(e=>!hunters.includes(e)));
+        const remaining=attackers();
+        atStation(s);
+        run(s,40);
+        assert.deepEqual(attackers().map(e=>e.id),remaining.map(e=>e.id));
+        assert(v.players.every(p=>p.pressure===0));
+        assert.equal(v.alive,v.sent);
+        assert.equal(v.kills,hunters.length);
+    }
+});
+
+test('连续跳跃无法避开整波据点外追击',()=>{
+    const s=session(1,false,883,2),p=s.v.players[0];
+    s.horde.repopulate([]);
+    Object.assign(p,{x:-394,y:0,z:-452,grounded:true});
+    s.v.left=0;
+    s.step();
+    for(let i=0;i<480 && p.hp===100;i++)s.step({0:{jump:i%42===0}});
+    assert(s.v.pursuing>0 && p.hp<100);
+});
+
+test('十二种墙面出口和独立机房保留真实纵深，弹道穿过孔口，玩家不能进入',()=>{
+    const s=session();
+    const variants=new Set(world.objects.filter(o=>o.mesh?.startsWith('Fittings/broken_opening')).map(o=>o.mesh));
+    assert.equal(variants.size,12);
+    for(const {x,y,z,nx,nz,sill=0} of world.entrances)for(const side of [-.42,0,.42]){
+        const ray=[x+nz*side,y+sill+.5,z-nx*side,-nx,0,-nz,4];
+        const depth=s.trace.shot(...ray);
+        assert(depth>1.64 && depth<3.3,'出口纵深异常 '+[x,y,z,side,depth]);
+        assert(s.trace(...ray)<1,'玩家可穿墙 '+[x,y,z]);
+        ray[1]+=1;
+        assert(s.trace.shot(...ray)<1.36,'过梁缺失 '+[x,y,z]);
+    }
+});
+
+test('追击仅从墙内固定破口走出，能沿地下转角和高层坡道接近玩家',()=>{
+    const s=session(1,false,334,2), {v}=s, [p]=v.players;
+    const reinforce=createPursuit(s);
+    // Keep the gate and street packs out of this contact check.
+    for(const [x,y,z] of [[-71,-6,-301],[-225,-4.5,-189],[77,-6,-187],
+        [279.8,3,-215.1],[-211,6,-152.2],[45.6,8,-194.1],[292.8,24,-184]]){
+        s.horde.repopulate([]);
+        Object.assign(p,{x,y,z,grounded:true,hp:100});
+        v.time+=4;
+        reinforce();
+        assert(s.enemies.every(e=>e.pursuer && e.exit && world.entrances.some(a=>
+            Math.hypot(a.x-e.exit.x,a.y-e.exit.y,a.z-e.exit.z)<.43)));
+        for(let i=0;i<900 && p.hp===100;i++){
+            v.time+=1/60;
+            reinforce();
+            s.horde.tickRoam(1/60);
+        }
+        assert(p.hp<100,'未接敌 '+[x,y,z]);
+    }
+});
+
+test('倒地满 22 秒再等 30 秒，在死亡区随机复活，换波与急救不会提前复活',()=>{
+    const s=session(2),{v}=s,[p,medic]=v.players;
+    s.horde.repopulate([]);
+    run(s,6);
+    const {x,z}=p;
+    s.hurt(p,500);
+    run(s,1319);
+    assert(p.down>0 && !p.respawn);
+    s.step();
+    assert.equal(p.respawn,30);
+    v.left=1/60;v.quota=1;
+    s.step({1:{actions:['skill']}});
+    s.step();
+    assert(!p.hp && !p.down);
+    checkWire(s);
+    s.horde.damage(s.enemies.find(e=>e.lane),1000,medic);
+    run(s,30*60-3);
+    assert.equal(v.wave,2);
+    assert(!p.hp && p.respawn>0);
+    s.step();
+    assert.equal(p.hp,100);
+    const distance=Math.hypot(p.x-x,p.z-z);
+    assert(distance>=6 && distance<=22);
+    s.hurt(p,50);
+    assert.equal(p.hp,100);
+});
+
 test('the timer starts a wave without votes and an undefended power core falls',()=>{
     const s=session();
-    // Keep the human away from the lanes so the other defeat condition cannot mask gate loss.
+    // Keep the human away from the lanes. Off-site attacks must not replace the siege.
     relocate(s.v.players[0],{x:0,y:0,z:40});
     run(s,Math.ceil(60*s.v.left)+3);
     assert.equal(s.v.phase,'wave');
@@ -149,7 +342,7 @@ test('the timer starts a wave without votes and an undefended power core falls',
     assert.equal(s.v.phase,'over');
     assert.equal(s.v.gate,0);
     assert.equal(s.v.reason,'供能核心被摧毁');
-    assert(s.v.players[0].hp>0 && s.v.alive>0);
+    assert(s.v.alive>0);
 });
 
 test('an active solo player can defeat a real moving enemy and take damage from the horde',()=>{
@@ -157,9 +350,14 @@ test('an active solo player can defeat a real moving enemy and take damage from 
     launch(s);
     for(let i=0;i<60*25 && !p.kills;i++)s.step({0:aimAtNearest(s,p)});
     assert(p.kills && p.kills===s.v.kills);
-    for(let i=0;i<60*100&&s.v.phase!=='over';i++)s.step();
-    assert.equal(p.hp,0);
+    let hit=false;
+    for(let i=0;i<60*100&&s.v.phase!=='over';i++){
+        s.step();
+        if(p.hp<100)hit=true;
+    }
+    assert(hit);
     assert.equal(s.v.phase,'over');
+    assert.equal(s.v.gate,0);
 });
 
 test('wave rewards, sector changes, stored energy, XL interception and a fresh cycle',()=>{

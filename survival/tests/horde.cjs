@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {runInThisContext} = require('node:vm');
-const code = ['../../cpu/motion','../../cpu/rush','../sim/trace','../sim/catalog','../sim/lanes','../sim/horde']
+const code = ['../../cpu/motion','../../cpu/rush','../sim/trace','../sim/catalog','../sim/lanes','../sim/pursuit','../sim/navigation','../sim/horde']
     .map(file=>readFileSync(join(__dirname,file+'.js'),'utf8')).join('\n');
 const {createHorde,createLanes,createMotion,createTrace}=runInThisContext('(()=>{'+code+
     '\nreturn {createHorde,createLanes,createMotion,createTrace}})()');
@@ -48,6 +48,23 @@ test('同一种子下，已守波次和每满五分钟分别强化八类感染�
     }
 });
 
+test('主潮八类感染者的生命叠加难度与成长，生成值与联机默认值一致',()=>{
+    for(const [difficulty,initial,late] of [
+        [1,[117,195,176,468,254,189,169,319],[136,226,204,543,294,219,196,369]],
+        [2,[144,240,216,576,312,232,208,392],[167,278,251,668,362,269,241,455]]
+    ]){
+        const {v,horde,enemies}=game();
+        v.difficulty=difficulty;
+        for(const [wave,seconds,hp] of [[1,0,initial],[25,2400,late]]){
+            Object.assign(v,{wave,time:seconds});
+            horde.burst(420);
+            assert.deepEqual(v.infectedHp,hp);
+            assert.equal(new Set(enemies.map(e=>e.kind)).size,8);
+            assert(enemies.every(e=>e.hp===hp[e.kind] && e.maxHp===e.hp));
+        }
+    }
+});
+
 test('同一波跨过五分钟后只强化新批次，已有伤势保持不变',()=>{
     const s=game(0,2);
     s.v.time=299.9;
@@ -70,7 +87,7 @@ test('强化后的抓击和疫蚀范围攻击叠加所选难度，伤害按出�
         const p={id:0,x:e.x+.6,y:e.y,z:e.z,hp:100};
         s.v.players.push(p);
         if(kind===4)s.v.players.push({...p,id:1,x:e.x+2});
-        Object.assign(e,{target:p,trail:[e.x,e.y,e.z],chase:4,wind:kind===4?0:.01});
+        Object.assign(e,{target:p,trail:[e.x,e.y,e.z],wind:kind===4?0:.01});
         s.run(kind===4?65:1);
         const damage=Math.round((kind===3?20:8)*[.75,1,1.23][difficulty]*1.5);
         assert(s.v.players.every(q=>q.hp===100-damage));
@@ -100,7 +117,7 @@ test('四区按组推进，侧翼增援。无人防守时核心被摧毁，攻�
         assert.equal(s.events.some(e=>e.text?.includes('侧翼')),front!==0);
     }
 });
-test('近身守卫引开部分攻击者，其他感染者继续砸核心；守卫退走后回防线',()=>{
+test('守卫退走后已锁定的攻击者继续追，守卫倒地后再回防线',()=>{
     const s=game(0,1,24);
     for(let i=0;i<60*90 && s.enemies.filter(e=>e.siege).length<15;i++)s.run(1);
     const p={id:0,x:0,y:0,z:1.8,hp:1000};
@@ -113,6 +130,9 @@ test('近身守卫引开部分攻击者，其他感染者继续砸核心；守�
     assert(s.v.gate<start);
     p.z=-100;
     s.run(60*16);
+    assert(chasing.every(e=>e.target===p && e.z< -60));
+    p.hp=0;
+    s.run(60*24);
     assert(chasing.every(e=>e.siege&&!e.trail&&Math.hypot(e.x,e.z-5)<4));
 });
 test('中枪幸存者可中断砸击扑向射手，遮挡、远距和自动设施不会泄露玩家位置',()=>{
@@ -177,7 +197,7 @@ test('北门隔离网会堆叠和翻越，失去支撑时尸墙坍塌',()=>{
     assert.ok(collapsed);
     assert.ok(summit>=3);
 });
-test('追击者有名额上限，隔墙不伤人，失联后能回归原路',()=>{
+test('主潮分流有名额上限，隔墙保留目标但不能伤人，倒地后回归原路',()=>{
     const s=game(2), p={id:0,x:66,y:0,z:-24,hp:10000};
     s.v.players.push(p);
     s.horde.burst(1600);
@@ -192,6 +212,9 @@ test('追击者有名额上限，隔墙不伤人，失联后能回归原路',()=
     s.clear=()=>false;s.trace=()=>0;
     s.run(900);
     assert.equal(p.hp,before);
+    assert.ok(s.enemies.some(e=>e.target===p));
+    p.hp=0;
+    s.run(900);
     assert.ok(s.enemies.every(e=>!e.target&&!e.trail));
 });
 test('搜刮者靠近入口时先遣队避开玩家，攀行者跨栏后可以被震退',()=>{

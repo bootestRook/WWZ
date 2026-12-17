@@ -116,10 +116,14 @@ function createHUD(root,world){
     const badge='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path/></svg>';
     const field=k=>`<span data-h="${k}"></span>`;
     const bar=k=>`<i class="gauge"><i data-h="${k}"></i></i>`;
+    const ability=(kind,key)=>`<span class="cast-slot" data-h="${kind}">
+        <span class="orb"><span class="glyph" data-h="${kind}Icon"></span><span class="readout" data-h="${kind}time"></span></span>
+        <span class="bind"><kbd>${key}</kbd>${field(kind+'Name')}</span></span>`;
     const pad=n=>String(n).padStart(2,'0');
     const compass=['北','东北','东','东南','南','西南','西','西北'];
     const ticks=Array.from({length:13},(_,i)=>`<i><span>${compass[(i+6)%8]}</span></i>`).join('');
     root.innerHTML=`
+        <div class="cast-flash" data-h="cast" hidden></div>
         <div class="vitals-flash" data-h="flash"></div>
         <div class="mission">
             <div class="brief">
@@ -130,6 +134,7 @@ function createHUD(root,world){
             <div class="gate">${icon('core')}核心${bar('gatehp')}${field('gate')}${icon('charge')}${field('bank')}</div>
             <div class="order" data-h="order">${icon('goal')}${field('task')}${field('score')}${field('reward')}</div>
             <div class="ready" data-h="rally"><kbd>T</kbd>提前开波</div>
+            <div class="order" data-h="pursuit" hidden>${icon('marker')}${field('pressure')}</div>
         </div>
         <div class="heading"><div class="ticks" data-h="ticks">${ticks}</div><b data-h="bearing"></b></div>
         <canvas class="radar" data-h="radar" aria-label="小地图，显示自己、核心与队友" width="360" height="360"></canvas>
@@ -137,16 +142,17 @@ function createHUD(root,world){
         <div class="team">${`<div class="mate" hidden>${badge}<div><b></b><i class="gauge"><i></i></i></div><span></span></div>`.repeat(3)}</div>
         <div class="loadout">
             <div class="identity"><b data-h="role"></b><span data-h="who"></span>${icon('kill')}${field('kills')}</div>
-            <div class="hp">${icon('med')}${field('hp')}<div>${bar('health')}${bar('armor')}</div>${field('shield')}</div>
-            <div class="kit"><div data-h="skill"><kbd>Q</kbd>${badge}${field('ability')}${field('skilltime')}${bar('cool')}</div>
-            <div class="aid"><kbd>G</kbd>${icon('med')}${field('med')}</div></div>
+            <div class="hp">${icon('med')}${field('hp')}<div>${bar('health')}${bar('armor')}</div>${field('shield')}
+                <span class="aid"><kbd>G</kbd>${icon('med')}${field('med')}</span></div>
         </div>
+        <div class="abilities">${ability('hook','C')}${ability('skill','E')}${ability('ult','Q')}</div>
         <div class="magazine">
             <div class="money">${icon('cash')}物资${field('cash')}</div>
             <div class="gun">${field('gun')}<kbd data-h="slot"></kbd></div>
             <div class="count">${field('ammo')}<i>/</i>${field('stock')}</div>
             ${bar('shots')}
-            <div class="hotkeys"><kbd>R</kbd>换弹<kbd>V</kbd>近战<kbd>M</kbd>地图</div>
+            <div class="melee-input">${field('mode')}${field('reach')}</div>
+            <div class="hotkeys"><kbd data-h="weaponKey"></kbd>${field('weaponAction')}<kbd>V</kbd>近战<kbd>M</kbd>地图</div>
         </div>
         <div class="sight" data-h="sight">
             <div class="reticle" data-h="cross"><i></i><i></i><i></i><i></i></div>
@@ -158,7 +164,7 @@ function createHUD(root,world){
         </div>
         <div class="action" data-h="action">
             <div data-h="use"><span data-h="hold"></span><kbd data-h="key"></kbd>${field('useText')}${bar('using')}</div>
-            <div data-h="buy"><kbd>B</kbd>物资站</div>
+            <div data-h="buy"><kbd>F</kbd>物资站</div>
         </div>
         <div class="rescue" data-h="rescue">${icon('med')}${field('state')}</div>
         <div class="dispatch" data-h="dispatch" aria-live="polite"></div>
@@ -180,9 +186,44 @@ function createHUD(root,world){
     function roleIcon(el,n){
         if(el.getAttribute('d')!==ROLE_MARKS[n])el.setAttribute('d',ROLE_MARKS[n]);
     }
-    const myBadge=ui.skill.querySelector('path'),radar=createRadar(ui.radar,world);
+    const radar=createRadar(ui.radar,world);
     const touch=matchMedia('(pointer:coarse)');
+    const attackButton=document.querySelector('#pad [data-action="fire"]');
     const labels=Array.from(ui.ticks.querySelectorAll('span'));
+    // One live meter per action. On touch it is also the control's face.
+    if(touch.matches)for(const kind of ['hook','skill','ult']){
+        document.querySelector('#pad [data-action="'+kind+'"]').replaceChildren(ui[kind]);
+    }
+    ui.hookIcon.innerHTML=abilityIcon('hook');
+    text(ui.hookName,'钩锁');
+    let heroId,roleId;
+    function meter(slot,fraction,state){
+        const fill=Math.floor(Math.max(0,Math.min(1,fraction))*100)+'%';
+        if(slot.style.getPropertyValue('--fill')!==fill)slot.style.setProperty('--fill',fill);
+        if(slot.dataset.state!==state)slot.dataset.state=state;
+    }
+    function abilities(p,role){
+        if(heroId!==p.hero){
+            heroId=p.hero;
+            ui.ultIcon.innerHTML=abilityIcon('ult',heroId);
+            ui.ult.style.setProperty('--ink',HEROES[heroId].color);
+            text(ui.ultName,HEROES[heroId].ult);
+        }
+        if(roleId!==p.role){
+            roleId=p.role;
+            ui.skillIcon.innerHTML=abilityIcon('skill',roleId);
+            ui.skill.style.setProperty('--ink',role.color);
+            text(ui.skillName,role.skill);
+        }
+        const ready=p.charge>=ULT_COST;
+        meter(ui.ult,p.charge/ULT_COST,ready?'ready':'charging');
+        text(ui.ulttime,ready?'就绪':Math.floor(100*p.charge/ULT_COST)+'%');
+        meter(ui.skill,1-p.skill/role.cool,p.buff>0?'active':p.skill>0?'cooling':'ready');
+        text(ui.skilltime,p.buff>0?Math.ceil(p.buff)+'s':p.skill>0?Math.ceil(p.skill)+'s':'');
+        meter(ui.hook,1-p.hookCd/HOOK.cool,p.hook?'active':p.hookCd>0?'cooling':'ready');
+        text(ui.hooktime,p.hook?Math.round(Math.hypot(p.hook.x-p.x,p.hook.y-p.y-1.66,p.hook.z-p.z))+'m':
+            p.hookCd>0?(Math.ceil(p.hookCd*10)/10).toFixed(1)+'s':'');
+    }
     function updateStatus(v,p,ads){
         const prep=v.phase==='prep',sec=Math.max(0,Math.ceil(v.left)),role=ROLES[p.role],gun=GUNS[p.gun];
         root.classList.toggle('h-prep',prep);
@@ -191,7 +232,8 @@ function createHUD(root,world){
         root.classList.toggle('h-gate',v.gate<=30);
         root.classList.toggle('h-impact',v.time-v.coreHit<1);
         root.classList.toggle('h-low',p.hp<=30);
-        root.classList.toggle('h-empty',p.ammo<=gun.mag*.2);
+        root.classList.toggle('h-empty',!gun.melee&&p.ammo<=gun.mag*.2);
+        root.classList.toggle('h-melee',!!gun.melee);
         text(ui.wave,pad(v.wave));
         text(ui.front,FRONTS[v.front]);
         text(ui.phase,(v.xl?'巨潮':v.surge?'千人潮':'尸潮')+(prep?'将至':'来袭'));
@@ -210,6 +252,9 @@ function createHUD(root,world){
             text(ui.reward,'+'+task.reward);
         }
         show(ui.rally,prep&&!p.ready&&p.hp>0);
+        const pursued=v.phase==='wave' && p.hp>0 && p.pressure>0;
+        show(ui.pursuit,pursued);
+        if(pursued)text(ui.pressure,'据点外追击 · 最多 '+p.pressure+' 只');
         let m=0;
         for(const mate of v.players){
             if(mate.id===p.id)continue;
@@ -218,7 +263,9 @@ function createHUD(root,world){
             row.el.classList.toggle('out',mate.hp<=0);
             roleIcon(row.badge,mate.role);
             text(row.name,mate.name);
-            text(row.status,mate.down>0?Math.ceil(mate.down)+'s':mate.hp<=0?'阵亡':prep&&mate.ready?'就绪':Math.round(Math.hypot(mate.x-p.x,mate.z-p.z,mate.y-p.y))+'m');
+            text(row.status,mate.down>0?'求援 '+Math.ceil(mate.down)+'s':
+                mate.respawn>0?'复活 '+Math.ceil(mate.respawn)+'s':
+                prep&&mate.ready?'就绪':Math.round(Math.hypot(mate.x-p.x,mate.z-p.z,mate.y-p.y))+'m');
             gauge(row.bar,mate.hp/100);
         }
         while(m<mates.length)show(mates[m++].el,false);
@@ -229,33 +276,41 @@ function createHUD(root,world){
         gauge(ui.health,p.hp/100);
         gauge(ui.armor,p.shield/100);
         text(ui.shield,p.shield>0?'+'+Math.ceil(p.shield):'');
-        roleIcon(myBadge,p.role);
-        text(ui.ability,role.skill);
-        const active=p.buff>0, cooling=p.skill>0;
-        ui.skill.classList.toggle('cooling',cooling&&!active);
-        text(ui.skilltime,active?Math.ceil(p.buff)+'s':cooling?Math.ceil(p.skill)+'s':'');
-        gauge(ui.cool,1-p.skill/role.cool);
+        abilities(p,role);
         text(ui.med,p.med);
         text(ui.cash,p.cash);
         text(ui.gun,gunName(p,p.gun));
-        text(ui.slot,p.gun===5?'2':'1');
-        text(ui.ammo,pad(p.ammo));
-        text(ui.stock,p.stock);
-        gauge(ui.shots,p.ammo/gun.mag);
+        text(ui.slot,p.gun===SIDEARM?'2':'1');
+        const reload=gun.mag===1?'装填':'换弹';
+        text(ui.weaponKey,gun.melee?'2':'R');
+        text(ui.weaponAction,gun.melee?'副手':reload);
+        const action=gun.melee?'攻击':'开火';
+        if(touch.matches&&attackButton.textContent!==action){
+            text(attackButton,action);
+            attackButton.setAttribute('aria-label',action);
+        }
+        show(ui.reload,!gun.melee&&(p.reload>0||p.ammo<=0));
+        if(gun.melee){
+            text(ui.mode,meleeInput(gun,touch.matches));
+            text(ui.reach,gun.range+' m');
+        }else{
+            text(ui.ammo,pad(p.ammo));
+            text(ui.stock,p.stock);
+            gauge(ui.shots,p.ammo/gun.mag);
+            text(ui.reloadtext,p.reload>0?reload+'中':p.stock>0?(touch.matches?'':'R　')+reload:'弹药耗尽　切换武器');
+            gauge(ui.reloadbar,p.reload>0?1-p.reload/gun.reload:0);
+        }
         show(ui.rescue,p.hp<=0);
         show(ui.sight,p.hp>0);
-        if(p.hp<=0)text(ui.state,p.down>0?'等待救援　'+Math.ceil(p.down)+'s':'已阵亡　等待下一波');
-        show(ui.reload,p.reload>0||p.ammo<=0);
-        text(ui.reloadtext,p.reload>0?'换弹中':p.stock>0?(touch.matches?'换弹':'R　换弹'):'弹药耗尽　切换武器');
-        gauge(ui.reloadbar,p.reload>0?1-p.reload/gun.reload:0);
+        if(p.hp<=0)text(ui.state,p.down>0?'等待救援　'+Math.ceil(p.down)+'s':Math.ceil(p.respawn)+' 秒后在本区复活');
         show(ui.action,p.hp>0&&(p.interact||p.shop)&&ads<.6);
         ui.action.classList.toggle('store',p.shop&&!p.interact&&v.phase==='wave');
         show(ui.use,p.interact);
-        show(ui.buy,p.shop);
+        show(ui.buy,p.shop&&!p.interact);
         if(p.interact){
             const parts=p.interact.match(/^(按住|长按|按)?\s*([A-Z])\s*(.+)$/);
             text(ui.hold,touch.matches?'按住交互':parts?.[1]||'');
-            text(ui.key,parts?.[2]||'E');
+            text(ui.key,parts?.[2]||'F');
             text(ui.useText,parts?.[3]||p.interact);
             gauge(ui.using,p.progress);
         }
@@ -343,24 +398,25 @@ function createHUD(root,world){
     function strike(e,now){
         // Only the resolved contacts belong to this shot. The same tick can
         // also contain kills from a pulse, drone or other equipment.
-        let rank=e.splashKill ? 2 : 0,count=0;
+        let rank=e.splashKill||e.kill ? 2 : 0,count=0;
         if(e.impacts)for(let i=4;i<e.impacts.length;i+=5){
             const flags=e.impacts[i];
             rank=Math.max(rank,flags&3);
             count+=flags>>2;
         }
         if(hitAt===now&&rank<hitRank)return;
-        const [arm,span,kick]=e.type==='melee'?[8,.13,.33]:strikes[e.gun];
+        const [arm,span,kick]=e.type==='melee'?(e.weapon===2?[6,.09,.19]:[8,.13,.33]):strikes[e.gun];
         const fatal=rank&2,head=rank&1;
         hitAt=now;hitRank=rank;hitSpan=span+(fatal?.055:head?.024:0);hitKick=kick;
         ui.hit.className='hit'+(fatal?' fatal':'')+(head?' head':'')+(count>1?' multi':'');
         ui.hit.style.setProperty('--arm',arm+(fatal?2:head?1:0)+'px');
     }
     let lastTime=-1,lastPlayer,noticeUntil=0,chainUntil=0,chain=0,wounded=0,fromX,fromZ;
+    let castUntil=0,castLength;
     function feedback(v,p,events,ads){
         const now=v.time;
         if(now<lastTime||lastPlayer!==p.id){
-            noticeUntil=chainUntil=wounded=chain=0;
+            noticeUntil=chainUntil=wounded=chain=castUntil=0;
             hitAt=-Infinity;
         }
         lastTime=now;lastPlayer=p.id;
@@ -371,6 +427,13 @@ function createHUD(root,world){
                 noticeUntil=now+2.4;
             }else if(e.type==='hurt'){
                 wounded=now+.65;fromX=e.x;fromZ=e.z;
+            }else if(e.type==='ult'||e.type==='skill'||e.type==='hook'){
+                const duration=e.type==='ult'?.85:e.type==='skill'?.48:.26;
+                if(now+duration>castUntil){
+                    castUntil=now+duration;castLength=duration;
+                    ui.cast.dataset.kind=e.type;
+                    ui.cast.style.color=e.type==='ult'?HEROES[p.hero].color:e.type==='skill'?ROLES[p.role].color:'';
+                }
             }else if(e.type==='kill'){
                 chain=now<chainUntil?chain+1:1;
                 chainUntil=now+1.7;
@@ -380,6 +443,8 @@ function createHUD(root,world){
             }
         }
         show(ui.dispatch,now<noticeUntil);
+        show(ui.cast,now<castUntil&&p.hp>0);
+        if(!ui.cast.hidden)ui.cast.style.opacity=((castUntil-now)/castLength*(reduced.matches?.3:1)).toFixed(2);
         show(ui.streak,chainUntil-now>.48);
         const age=(now-hitAt)/hitSpan;
         show(ui.hit,age<1);
@@ -394,7 +459,8 @@ function createHUD(root,world){
             const angle=Math.atan2(fromX-p.x,p.z-fromZ)+p.yaw;
             ui.wound.style.transform='rotate('+angle+'rad)';
         }
-        const gap=5+(1-ads)*(.52*Math.hypot(p.vx,p.vz)+GUNS[p.gun].spread*230+4)+(p.bloom||0)*13;
+        const gun=GUNS[p.gun];
+        const gap=gun.melee?(gun.auto?7:12):5+(1-ads)*(.52*Math.hypot(p.vx,p.vz)+gun.spread*230+4)+(p.bloom||0)*13;
         ui.cross.style.setProperty('--gap',gap.toFixed(1)+'px');
     }
     return function draw(v,p,events,ads,dt,stats){
@@ -407,7 +473,7 @@ function createHUD(root,world){
         if(stats.show){
             text(ui.stats,'渲染  '+Number(stats.ms).toFixed(1)+' ms\n'+stats.w+' × '+stats.h+
                 '\n帧间隔 P95  '+Number(stats.p95||0).toFixed(1)+' ms'+
-                '\n在场 '+(v.alive+v.roaming)+'   视锥内 '+stats.visible+(stats.lan?'\n延迟 '+Math.round(stats.ping)+' ms':''));
+                '\n在场 '+(v.alive+v.roaming+v.pursuing)+'   视锥内 '+stats.visible+(stats.lan?'\n延迟 '+Math.round(stats.ping)+' ms':''));
         }
     };
 }

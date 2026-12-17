@@ -193,7 +193,7 @@ function createMotion(objects) {
         }
     }
 
-    function step(p, dt, forward, right, sprint, jump) {
+    function step(p, dt, forward, right, sprint, jump, reset = true) {
         const speed = (sprint ? 9.75 : 6) / Math.max(1, Math.hypot(forward, right));
         const sa = Math.sin(p.yaw), ca = Math.cos(p.yaw);
         const vx = p.vx || 0, vz = p.vz || 0;
@@ -203,15 +203,22 @@ function createMotion(objects) {
         p.vx = vx + f * ax;
         p.vz = vz + f * az;
         p.vy = jump && p.grounded ? 6.6 : (p.vy || 0) - 19.5 * dt;
+        return integrate(p, dt, reset);
+    }
+
+    function integrate(p, dt, reset = true) {
         // Never move more than a third of the capsule radius before
         // resolving contact, even after a long fall onto a thin floor.
         const n = Math.max(1, Math.ceil(Math.hypot(p.vx, p.vy, p.vz) * dt / 0.11));
         for (let i = 0; i < n; i++) move(p, dt / n);
-        if (p.y < -10) Object.assign(p, {
+        // A caller with its own death rules handles the exit in place.
+        if (p.y >= -10) return;
+        if (!reset) return true;
+        Object.assign(p, {
             x: 0, y: 0.035, z: 8, yaw: 0, pitch: -Math.PI / 45,
             vx: 0, vy: 0, vz: 0, grounded: false
         });
     }
 
-    return { step, update };
+    return { step, integrate, update };
 }

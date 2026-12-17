@@ -56,6 +56,15 @@ function deployCorners(s,seed){
 // odds, but never guarantees a guard or reveals every pack on the map.
 function streetGroups(s){
     const {v,rand}=s, groups=[];
+    // Most sites are quiet. A small share of dense groups keeps the total
+    // population close to the old patrol average without identical fights.
+    function packSize(roll){
+        if(roll<.40)return 1;
+        if(roll<.70)return 2;
+        if(roll<.87)return 3+Math.floor(rand()*2);
+        if(roll<.96)return 5+Math.floor(rand()*3);
+        return 8+Math.floor(rand()*5);
+    }
     const sites=(s.world.salvage||[]).filter(a=>a.scene||a.district==='relief');
     const distance=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2;
     const old=[...new Set(s.enemies.map(e=>e.roamer).filter(Boolean))];
@@ -85,7 +94,7 @@ function streetGroups(s){
                     v.players.some(p=>Math.abs(p.y)<2&&distance(pos,p)<39**2) ||
                     v.items.some(a=>Math.abs(a.y)<2&&distance(pos,a)<5**2) ||
                     Math.abs(s.trace(x,1.9,z,0,-1,0,2.4)-1.9)>.05 || !s.clear(site,pos))continue;
-                const count=2+Math.floor(rand()*3)+(crowd?2:0)+(stock?.value>=65?1:0);
+                const count=packSize(rand()+(crowd ? .24 : .05)+(stock?.value>=65 ? .10 : 0));
                 groups.push({...pos,count});
                 left--;
                 break;
@@ -93,13 +102,13 @@ function streetGroups(s){
             if(!left)break;
         }
     }
-    // Surveyed guard positions are on the same floor as their supplies.
-    // A street directly over a tunnel neither occupies nor protects it.
+    // Leave room for the whole patrol on its floor.
     for(const {gx:x,y,gz:z} of s.world.outposts||[]){
         const pos={x,y,z};
         if(v.players.some(p=>Math.abs(p.y-y)<2 && distance(pos,p)<39**2) ||
             groups.some(a=>Math.abs(a.y-y)<2 && distance(pos,a)<17**2))continue;
-        groups.push({...pos,count:2+Math.floor(rand()*(y< -2?3:2)),patrol:true});
+        const count=packSize(rand());
+        groups.push({...pos,count:y< -2 ? Math.max(2,count) : count,patrol:true});
     }
     for(let i=groups.length-1;i>0;i--){
         const j=Math.floor(rand()*(i+1));
@@ -107,14 +116,76 @@ function streetGroups(s){
     }
     return groups;
 }
-function moveSurvivor(motion,p,input,dt){
+function fireHook(trace,p){
+    const c=Math.cos(p.pitch);
+    // Anchor to the same solids as the capsule. Bullets also hit cosmetic meshes.
+    const hit=trace.contact(p.x,p.y+1.66,p.z,-Math.sin(p.yaw)*c,Math.sin(p.pitch),
+        -Math.cos(p.yaw)*c,HOOK.range,false);
+    if(!hit||hit.distance<2||Math.abs(hit.normal[1])>.6)return;
+    const [x,y,z]=hit.point;
+    p.hook={x,y,z,index:hit.index,high:y>p.y+2.1};
+    p.hookCd=HOOK.cool;
+    p.hookFlight={x:0,z:0};
+    if(p.grounded)p.vy=4.5;
+}
+function swingSurvivor(motion,trace,p,input,dt){
+    const h=p.hook;
+    let speed=34;
+    if(h){
+        const x=h.x-p.x,y=h.y-p.y-1.66,z=h.z-p.z,d=Math.hypot(x,y,z);
+        if(d<1.25){
+            // Reel over the lip when aiming high. The capsule must still clear it.
+            if(h.high){
+                const r=Math.max(.35,Math.hypot(x,z));
+                p.hookFlight={x:x/r,z:z/r};
+                p.vy=12;
+            }
+            p.hook=null;
+        }else{
+            const hit=trace.pick(p.x,p.y+1.66,p.z,x/d,y/d,z/d,d+.05);
+            if(hit?.index!==h.index||hit.distance<d-.05||HOOK.cool-p.hookCd>2.7){
+                // The anchor broke, the cable crossed a corner or the body got stuck.
+                p.hook=null;
+            }else{
+                // Add radial tension without resetting the tangential momentum.
+                const pull=78*dt/d;
+                p.vx+=x*pull;
+                p.vy+=y*pull;
+                p.vz+=z*pull;
+                speed=Math.min(speed,Math.sqrt(96*d+84));
+            }
+        }
+    }
+    const f=input.f||0,r=input.r||0,c=Math.cos(p.yaw),s=Math.sin(p.yaw);
+    if(f||r){
+        const steer=24*dt/Math.max(1,Math.hypot(f,r));
+        p.vx+=(r*c-f*s)*steer;
+        p.vz-=(f*c+r*s)*steer;
+    }else if(p.vy>0){
+        p.vx+=p.hookFlight.x*24*dt;
+        p.vz+=p.hookFlight.z*24*dt;
+    }
+    p.vy-=(p.hook?6:19.5)*dt;
+    const scale=Math.min(1,speed/Math.hypot(p.vx,p.hook?p.vy:0,p.vz));
+    p.vx*=scale;p.vz*=scale;
+    if(p.hook)p.vy*=scale;
+    if(motion.integrate(p,dt,false))return true;
+    if(p.grounded&&!p.hook)p.hookFlight=null;
+}
+function moveSurvivor(motion,trace,p,input,dt){
     p.yaw=input.yaw??p.yaw;
     p.pitch=Math.max(-1.47,Math.min(1.47,input.pitch??p.pitch));
     if(p.hp<=0)return;
-    const run=!!input.run&&!input.aim&&!input.fire&&!input.use;
-    const speed=(input.aim?.64:input.use?.5:1);
+    const aim=input.aim&&!GUNS[p.gun].melee;
+    const run=!!input.run&&!aim&&!input.fire&&!input.use;
+    const speed=(aim?.64:input.use?.5:1);
     p.run=run&&!!(input.f||input.r);
-    motion.step(p,dt,(input.f||0)*speed,(input.r||0)*speed,run,!!input.jump);
+    p.hookCd=p.hookCd>dt+1e-8?p.hookCd-dt:0;
+    const hook=input.actions?.includes('hook');
+    if(p.hook&&(hook||input.jump))p.hook=null;
+    else if(hook&&!p.hookCd)fireHook(trace,p);
+    if(p.hookFlight)return swingSurvivor(motion,trace,p,input,dt);
+    return motion.step(p,dt,(input.f||0)*speed,(input.r||0)*speed,run,!!input.jump,false);
 }
 function createSession(world,options){
     let seed=options.seed>>>0,serial=0,grace=0,readyDelay=0;
@@ -122,10 +193,10 @@ function createSession(world,options){
     const fronts=[[0,-78],[-68,-8],[67,-24],[-72,-28]];
     const players=options.players.map(({id,name,hero,role,bot})=>{
         const gun=ROLES[role].weapon;
-        return {id,name,hero,role,bot:!!bot,pitch:0,vx:0,vy:0,vz:0,grounded:false,hp:100,shield:0,down:0,
+        return {id,name,hero,role,bot:!!bot,pitch:0,vx:0,vy:0,vz:0,grounded:false,hp:100,shield:0,down:0,respawn:0,pressure:0,
             cash:150,kills:0,heads:0,saves:0,med:1,skill:0,buff:0,gun,primary:gun,
             ammo:GUNS[gun].mag,stock:GUNS[gun].stock,reload:0,aim:false,ready:false,
-            interact:'',progress:0,shop:false,seq:0};
+            hook:null,hookCd:0,hookFlight:null,interact:'',progress:0,shop:false,seq:0};
     });
     const v={time:0,phase:'prep',wave:1,front:0,xl:false,left:0,gate:100,coreHit:-10,bank:0,kills:0,
         quota:0,sent:0,alive:0,cleared:0,difficulty,surge:!!options.surge,players,events:[],items:[],broken:[],
@@ -134,13 +205,19 @@ function createSession(world,options){
     const s={world,v,enemies:[],lanes:createLanes(),motion:createMotion(solids),
         trace:createTrace(solids,world.meshes),rand:()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296),
         emit,kill,hurt,revive,clear,step,view:()=>v};
-    const hurtUntil=[],rescue=[];
+    const hurtUntil=[],rescue=[],peak=[];
+    // Respawn retries do not change the next loot or wave rolls.
+    let returnSeed=seed^0x51baf2d3;
+    const returnRandom=()=>((returnSeed=Math.imul(1664525,returnSeed)+1013904223>>>0)/4294967296);
     s.breach=createBreach(s);
     s.surfaces=createSurfaces(s);
     s.route=createWayfinder(s.trace);
     deployCorners(s,seed);
+    const lastGround=[];
+    for(const {id,x,y,z} of players)lastGround[id]={x,y,z};
     s.combat=createCombat(s);
     s.horde=createHorde(s);
+    const reinforce=createPursuit(s);
     s.economy=createEconomy(s);
     const botControl=createBots(s);
     prepare();
@@ -155,23 +232,83 @@ function createSession(world,options){
         const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,l=Math.hypot(dx,dy,dz);
         return l<.1||s.trace(a.x,a.y+1.05,a.z,dx/l,dy/l,dz/l,l)>=l-.06;
     }
-    function hurt(p,damage,from){
-        if(p.hp<=0||damage<=0||v.time<(hurtUntil[p.id]||0))return;
-        hurtUntil[p.id]=v.time+.27;
+    function hurt(p,damage,from,environment){
+        if(p.hp<=0||damage<=0||(!environment&&v.time<(hurtUntil[p.id]||0)))return;
+        if(!environment)hurtUntil[p.id]=v.time+.27;
         const absorbed=Math.min(p.shield,damage);
         p.shield-=absorbed;
         p.hp=Math.max(0,p.hp-Math.max(0,damage-absorbed));
         emit({type:'hurt',pid:p.id,x:from?.x??p.x,y:from?.y??p.y,z:from?.z??p.z});
         if(!p.hp){
-            p.down=22;p.aim=false;p.reload=0;p.vx=p.vz=0;
-            p.fireHeld=false;p.fireQueue=0;
-            emit({type:'note',text:p.name+' 倒地'});
+            p.down=22;p.aim=p.run=false;p.reload=0;p.vx=p.vy=p.vz=0;
+            p.hook=null;p.hookFlight=null;
+            p.pressure=0;p.shop=false;p.interact='';p.progress=0;
+            peak[p.id]=rescue[p.id]=null;
+            p.fireHeld=false;p.fireQueue=p.swing=0;
+            // A last hit over open water must not leave an unreachable body.
+            const depth=Math.max(1,p.y+12);
+            if(environment==='water' || (!p.grounded && s.trace(p.x,p.y+.12,p.z,0,-1,0,depth)>=depth)){
+                Object.assign(p,lastGround[p.id],{grounded:true});
+                die(p,'落水阵亡');
+            }
+            if(!players.some(q=>q.hp>0)){
+                for(const q of players)if(q.down)die(q);
+            }else if(p.down)emit({type:'note',text:p.name+' 倒地'});
         }
     }
+    function die(p,cause='阵亡'){
+        p.down=0;p.respawn=30;p.buff=0;
+        emit({type:'note',text:p.name+' '+cause+'，'+p.respawn+' 秒后在附近复活'});
+    }
     function revive(p,hp){
-        p.hp=hp;p.down=0;p.shield=0;p.aim=false;p.reload=0;
+        peak[p.id]=null;
+        p.hp=hp;p.down=p.respawn=0;p.shield=0;p.aim=false;p.reload=0;
         hurtUntil[p.id]=v.time+3;
         emit({type:'heal',pid:p.id,x:p.x,y:p.y,z:p.z});
+    }
+    function recover(p){
+        if(p.down>0){
+            // A downed grappler loses the rope, not gravity. Keep the
+            // rescue point attached to the body until it reaches a floor.
+            if(!p.grounded && s.motion.step(p,dt,0,0,false,false,false)){
+                Object.assign(p,lastGround[p.id],{grounded:true,vy:0});
+                die(p,'落水阵亡');
+                return;
+            }
+            p.down-=dt;
+            if(p.down<1e-8)die(p);
+        }else if(p.respawn>0){
+            p.respawn-=dt;
+            if(p.respawn<1e-8){
+                const {x,y,z}=respawnPoint(s,p,returnRandom);
+                Object.assign(p,{x,y,z,vx:0,vy:0,vz:0,grounded:false});
+                revive(p,100);
+            }
+        }
+    }
+    function move(p,input){
+        const y=p.y;
+        // A capsule can still touch the lip when its centre is over water.
+        if(p.grounded && s.trace(p.x,y+.12,p.z,0,-1,0,.3)<.3){
+            const q=lastGround[p.id];
+            q.x=p.x;q.y=y;q.z=p.z;
+        }
+        if(moveSurvivor(s.motion,s.trace,p,input,dt))return hurt(p,p.hp+p.shield,null,'water');
+        if(p.hook&&p.hookCd===HOOK.cool){
+            const {x,y,z}=p.hook;
+            emit({type:'hook',pid:p.id,x,y,z});
+        }
+        // Settle landings on the host only. Steps and slopes reset the peak.
+        if(!p.grounded){
+            peak[p.id]=Math.max(peak[p.id]??y,y,p.y);
+        }else if(peak[p.id]!=null){
+            const damage=Math.round((peak[p.id]-p.y-3)*10);
+            peak[p.id]=null;
+            if(damage>0){
+                hurt(p,damage,null,'fall');
+                emit({type:'note',pid:p.id,text:'坠落伤害 '+damage});
+            }
+        }
     }
     function kill(p,e,head=false){
         v.kills++;
@@ -208,11 +345,8 @@ function createSession(world,options){
         v.task={kind,name,goal,now:0,reward:40,initial:v.gate};
         for(const p of players){
             p.ready=false;
-            if(p.hp<=0){
-                Object.assign(p,{x:-1.8+p.id*1.15,y:.05,z:-18,yaw:0,pitch:0,vy:0});
-                revive(p,65);
-            }
-            if(p.bot){s.combat.refill(p);p.hp=Math.min(100,p.hp+35);}
+            p.pressure=0;
+            if(p.bot&&p.hp>0){s.combat.refill(p);p.hp=Math.min(100,p.hp+35);}
         }
         s.economy.refresh();
         s.horde.repopulate(streetGroups(s));
@@ -246,7 +380,7 @@ function createSession(world,options){
         const near=players.find(q=>q.down>0&&q!==p&&Math.hypot(q.x-p.x,q.y-p.y,q.z-p.z)<3.2&&clear(p,q));
         if(!near||!input.use)rescue[p.id]=null;
         if(!near)return;
-        p.interact='按住 E　救助 '+near.name;
+        p.interact='按住 F　救助 '+near.name;
         if(!input.use)return;
         let r=rescue[p.id];
         if(!r||r.id!==near.id)r=rescue[p.id]={id:near.id,start:v.time};
@@ -270,24 +404,26 @@ function createSession(world,options){
         while(first<v.events.length&&v.events[first].t<v.time-.32)first++;
         if(first)v.events.splice(0,first);
         const commands={};
+        for(const p of players)if(p.hp<=0)recover(p);
         for(const p of players){
             p.progress=0;p.interact='';p.shop=false;
             if(p.mark&&p.mark.until<=v.time)p.mark=null;
-            if(p.hp<=0){p.down=Math.max(0,p.down-dt);continue;}
+            if(p.hp<=0)continue;
             const input=(p.bot?botControl(p,dt):inputs[p.id])||{actions:[]};
             if(!input.actions)input.actions=[];
+            move(p,input);
+            if(p.hp<=0)continue;
             commands[p.id]=input;
             if(input.seq!=null)p.seq=input.seq;
             if(v.phase==='prep'&&input.actions?.includes('ready'))p.ready=true;
-            moveSurvivor(s.motion,p,input,dt);
             if(!p.bot&&input.actions.includes('mark'))mark(p);
             assist(p,input);
         }
         s.economy.tick(dt,commands);
         for(const p of players)if(commands[p.id])s.combat.tick(p,commands[p.id],dt);
+        s.combat.tickFields();
         if(v.phase==='prep'){
             s.horde.tickRoam(dt);
-            if(players.length&&players.every(p=>p.hp<=0))return finish('小队失去战斗力');
             v.left=Math.max(0,v.left-dt);
             // An abandoned room has no human vote. Give the takeover crew
             // time to get back from the city limits before the first tide.
@@ -300,10 +436,10 @@ function createSession(world,options){
             if(v.left<=0)attack();
             return;
         }
+        if(v.sent<v.quota||v.alive)reinforce();
         s.horde.tick(dt);
         v.gate=Math.max(0,v.gate);
         if(!v.gate)return finish('供能核心被摧毁');
-        if(players.every(p=>p.hp<=0))return finish('小队失去战斗力');
         if(v.sent>=v.quota&&v.alive===0){
             grace+=dt;
             if(grace>.85){grace=0;reward();}

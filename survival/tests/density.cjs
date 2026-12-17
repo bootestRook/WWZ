@@ -26,6 +26,12 @@ function match(){
 function intercept(s){
     for(const e of s.enemies) if(e.siege && !e.trail && (e.x-CORE.x)**2+(e.z-CORE.z)**2<4**2)
         s.horde.damage(e,e.hp,null);
+    // Once only committed chasers remain, down the stationary defenders.
+    // Every diverted runner must still rejoin the lane and reach the ring.
+    if(s.v.sent===s.v.quota && s.enemies.length && s.enemies.every(e=>e.target)){
+        assert(s.enemies.length<=8*s.v.players.length);
+        for(const p of s.v.players)p.hp=0;
+    }
 }
 
 for(const [front,quota,x,y,z] of [[2,1200,67,0,-24],[3,4800,72,-.7,-32]]){
@@ -35,12 +41,13 @@ for(const [front,quota,x,y,z] of [[2,1200,67,0,-24],[3,4800,72,-.7,-32]]){
         Object.assign(v,{front,quota,wave:20,flank:{index:(front+1)%4},phase:'wave',difficulty:2,xl:true});
         Object.assign(p,{x,y,z,hp:1e5});
         s.horde.begin();
-        let samples=0,overlaps=0,contacts=0,peak=0,sentAt=0;
+        let samples=0,overlaps=0,contacts=0,peak=0,sentAt=0,hit=false;
         const times=[];
         for(let i=0;i<120*60;i++){
             v.time+=1/60;
             const start=performance.now();
             s.horde.tick(1/60);
+            if(p.hp>0 && p.hp<1e5)hit=true;
             times.push(performance.now()-start);
             peak=Math.max(peak,s.enemies.length);
             if(v.sent===quota && !sentAt) sentAt=v.time;
@@ -61,7 +68,7 @@ for(const [front,quota,x,y,z] of [[2,1200,67,0,-24],[3,4800,72,-.7,-32]]){
         assert.equal(v.sent,quota);
         assert.ok(sentAt<48 && peak>quota*.65);
         assert.equal(s.enemies.length,0);
-        assert.ok(p.hp<1e5);
+        assert.ok(hit);
         assert.equal(v.kills,quota);
         assert.equal(v.gate,100);
         assert.ok(overlaps/samples < (quota===1200 ? .005 : .011));
@@ -163,7 +170,7 @@ if(process.argv.includes('--blockers')) for(const [seed,points] of [
                 if(i%15) continue;
                 samples++;
                 if(horde.near(e.x,e.z,.2).some(q=>q!==e && Math.abs(e.y-q.y)<.55)) overlaps++;
-                for(const p of v.players) if(Math.abs(e.y-p.y)<1.5){
+                for(const p of v.players) if(p.hp>0 && Math.abs(e.y-p.y)<1.5){
                     const d2=(e.x-p.x)**2+(e.z-p.z)**2;
                     if(d2<.25) contacts++;
                     if(d2<.04) deep++;

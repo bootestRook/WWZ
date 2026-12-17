@@ -5,12 +5,12 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {runInThisContext} = require('node:vm');
 const files = ['../../cpu/motion','../../cpu/rush','../../cpu/voxels',...[
-    'catalog','lanes','trace','surfaces','breach','combat','horde','economy','bots','session'
+    'catalog','lanes','trace','surfaces','breach','combat','navigation','horde','economy','bots','pursuit','respawn','session'
 ].map(name=>'../sim/'+name)];
 const source=files.map(f=>readFileSync(join(__dirname,f+'.js'),'utf8')).join('\n');
 const {createSession,SHOP,GUNS} = runInThisContext('(()=>{'+source+'\nreturn {createSession,SHOP,GUNS}})()');
-function game(count=1) {
-    const players=Array.from({length:count},(_,id)=>({id,role:id,hero:id,name:'P'+id}));
+function game(count=1,role=0) {
+    const players=Array.from({length:count},(_,id)=>({id,role:id||role,hero:id,name:'P'+id}));
     const floor={shapes:[{m:[1,0,0,0,1,0,0,0,1,0,-1,-240],size:[960,2,620]}]};
     const salvage=['hall',0,1,2,3,'remote','relief'].flatMap((district,row)=>
         Array.from({length:district==='relief'?2:9},(_,i)=>({district,x:i*12,y:0,z:-30-row*20,yaw:0,lift:.02})));
@@ -73,8 +73,8 @@ test('五把主武器各升两级，拒绝越级、过期购买和异枪交易�
         if (gun!==p.primary) buy(6+gun);
         const [second,third]=GUNS[gun].upgrades;
         const cash=p.cash;
-        p.ammo=3;
-        p.stock=40;
+        const ammo=p.ammo=Math.min(3,GUNS[gun].mag);
+        const stock=p.stock=Math.min(40,GUNS[gun].stock);
         p.fireDelay=.5;
         buy(third);
         buy(GUNS[(gun+1)%5].upgrades[0]);
@@ -85,19 +85,46 @@ test('五把主武器各升两级，拒绝越级、过期购买和异枪交易�
         buy(third);buy(third);
         assert.equal(p.upgrades[gun],2);
         assert.equal(p.cash,cash-SHOP[second].cost-SHOP[third].cost);
-        assert.deepEqual([p.ammo,p.stock],[3,40]);
+        assert.deepEqual([p.ammo,p.stock],[ammo,stock]);
         assert.ok(p.fireDelay>.39);
     }
     s.step({0:{actions:['secondary']}});
     assert.equal(p.gun,5);
     buy(8);
     assert.equal(p.gun,2);
-    assert.deepEqual(p.upgrades,[2,2,2,2,2]);
-    assert.deepEqual(q.upgrades,[0,0,0,0,0]);
+    assert.deepEqual(p.upgrades,[2,2,2,2,2,0,0,0]);
+    assert.deepEqual(q.upgrades,Array(GUNS.length).fill(0));
     const fresh=game();
     fresh.p.cash=SHOP[GUNS[0].upgrades[0]].cost-1;
     fresh.buy(GUNS[0].upgrades[0]);
-    assert.deepEqual(fresh.p.upgrades,[0,0,0,0,0]);
+    assert.deepEqual(fresh.p.upgrades,Array(GUNS.length).fill(0));
+});
+
+test('近战主武器仅对应职业可换回和升级，手枪库存与等级各自保留',()=>{
+    for(const [role,gun,offer] of [[6,6,12],[5,7,13]]){
+        const {s,p,buy}=game(1,role);
+        const other=offer===12?13:12;
+        assert.equal(p.gun,gun);
+        p.cash=800;
+        buy(other);buy(offer);buy(0);
+        assert.equal(p.cash,800);
+        const [second,third]=GUNS[gun].upgrades;
+        buy(third);buy(second);buy(second);
+        assert.equal(p.upgrades[gun],1);
+        s.step({0:{actions:['secondary']}});
+        p.ammo=3;p.stock=17;
+        buy(6);buy(third);buy(other);
+        assert.equal(p.gun,0);
+        assert.equal(p.cash,610);
+        buy(offer);buy(third);
+        assert.deepEqual([p.primary,p.gun,p.upgrades[gun],p.ammo,p.stock],[gun,gun,2,0,0]);
+        assert.deepEqual([p.otherAmmo,p.otherStock],[3,17]);
+        buy(0);
+        assert.deepEqual([p.ammo,p.stock,p.otherAmmo,p.otherStock],[0,0,GUNS[5].mag,GUNS[5].stock]);
+    }
+    const {p,buy}=game();
+    buy(12);buy(13);
+    assert.deepEqual([p.primary,p.cash],[0,150]);
 });
 
 test('核心受击期间物资站无法远程连续修复，工程师应急抢修仍可用',()=>{
@@ -187,7 +214,7 @@ test('满额保留箱子，救援优先；倒地玩家不能交易',()=>{
     assert.equal(p.med,2);
 });
 
-test('队友在商店旁倒地时 B 仍可补给，按住 E 优先救援且不同时交易',()=>{
+test('队友在已打开的商店旁倒地时仍可补给，按住 F 优先救援且不同时交易',()=>{
     const {s,p,q,hold,buy}=game(2);
     const {cash,stock}=p;
     s.hurt(q,100,null);

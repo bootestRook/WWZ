@@ -48,8 +48,8 @@ function createBreach(s) {
 
 // A complete snapshot repairs a skipped frame or a reconnect. Only new
 // records trigger remeshing. Reusing the worker across games restores roots.
-function createBreachReplay(objects,renderer,motion) {
-    const panels=panelCutter(objects,renderer,motion);
+function createBreachReplay(objects,renderer,motion,trace) {
+    const panels=panelCutter(objects,renderer,motion,trace);
     let applied=[];
     return function replay(cuts=[]) {
         if (applied.length>cuts.length||applied.some((n,j)=>n!==cuts[j])) {
@@ -59,6 +59,7 @@ function createBreachReplay(objects,renderer,motion) {
             for (const id of roots) {
                 renderer?.put(id,objects[id]);
                 motion?.update(objects[id]);
+                trace?.replace(id,objects[id].shapes);
             }
             applied=[];
         }

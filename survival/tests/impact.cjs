@@ -15,7 +15,7 @@ function foe(id,z=-4,hp=500,x=0) {
 function fire(gun,enemies,{pitch=-.16,bot=false,surge=false,drone=false,wall}={}) {
     const p = {id:2,x:0,y:0,z:0,yaw:0,pitch,vx:0,vz:0,grounded:true,hp:100,bot,
         gun,primary:gun,ammo:GUNS[gun].mag,role:drone?7:0,skill:0,buff:0,reload:0};
-    const v = {players:[p],events:[],time:2,surge};
+    const v = {players:[p],events:[],phase:'wave',time:2,surge};
     const trace = createTrace(wall ? [{shapes:[{m:[1,0,0,0,1,0,0,0,1,0,1,wall],size:[5,3,.1]}]}] : []);
     const contacts = [];
     const s = {v,enemies,trace,clear:()=>true,rand:()=>0,emit:e=>v.events.push(e),
@@ -33,7 +33,7 @@ function fire(gun,enemies,{pitch=-.16,bot=false,surge=false,drone=false,wall}={}
 }
 
 test('六种装备与电脑队友均有真实接触点，身体和头部分别标记',()=>{
-    for (let gun=0;gun<GUNS.length;gun++) for (const bot of [false,true]) {
+    for (let gun=0;gun<6;gun++) for (const bot of [false,true]) {
         for (const head of [false,true]) {
             const {shot,contacts} = fire(gun,[foe(15,-4,1000)],{pitch:head?-.055:-.2,bot});
             assert.deepEqual([shot.pid,shot.seq,shot.gun,shot.hit,shot.head],[2,73,gun,true,head]);
@@ -94,6 +94,17 @@ test('空射、墙后目标和设备不生成射击接触点，连锁不冒充�
     assert.deepEqual(surge.shot.impacts,[33,0,108,-359,4]);
 });
 
+test('千人潮与散群混在一起时，散群不能发起或接收脉冲',()=>{
+    for(const fromStreet of [true,false]){
+        const first=foe(1,-4,144), runner=foe(2,-4,90,2), guard=foe(3,-4,144,-2);
+        guard.roamer={};
+        if(fromStreet)first.roamer=guard.roamer;
+        const {v}=fire(1,[first,runner,guard],{surge:true});
+        assert.deepEqual([first.hp,runner.hp,guard.hp],[120,fromStreet?90:42,144]);
+        assert.equal(v.events.some(e=>e.type==='pulse'),!fromStreet);
+    }
+});
+
 const buildEffects=new Function(source+'\n'+readFileSync(join(__dirname,'../render/impacts.js'),'utf8')+
     '\nreturn createImpactEffects')();
 function surface(x,y,z,...size) {
@@ -113,10 +124,10 @@ function layer(objects) {
         }
     };
 }
-test('六类命中飞溅可重现，摄像机外不绘制，远处与近处独立消散',()=>{
+test('枪械与近战命中飞溅可重现，摄像机外不绘制，远处与近处独立消散',()=>{
     const signatures=new Set();
     for(let gun=0;gun<GUNS.length;gun++){
-        const {shot}=fire(gun,[foe(1,-4,1000)]);
+        const {shot}=fire(gun,[foe(1,GUNS[gun].melee?-1.4:-4,1000)]);
         const fx=layer([]);
         fx.add(shot);
         const visible=fx.at(.063);
@@ -132,7 +143,7 @@ test('六类命中飞溅可重现，摄像机外不绘制，远处与近处独�
         fx.add({...shot,impacts:[1,0,100,-19000,4]});
         assert.deepEqual(fx.at(.063),[]);
     }
-    assert.equal(signatures.size,6);
+    assert.equal(signatures.size,GUNS.length);
 });
 
 test('命中痕迹贴合楼板和墙面，跳过玻璃、网和窄边，重开与长局有上限',()=>{

@@ -343,9 +343,11 @@ function createBots(s) {
                 }
                 return v.players.some(q=>q.down>0 || (q.hp>0 && q.hp<48));
             }
-            case 2: return v.players.some(q=>q.hp>0 &&
-                (q.gun===SIDEARM ? q.otherAmmo+q.otherStock : q.ammo+q.stock)
-                <GUNS[q.primary].stock*(q.bot ? .2 : .35));
+            case 2: return v.players.some(q=>{
+                const gun=GUNS[q.primary].melee ? SIDEARM : q.primary;
+                return q.hp>0 && (q.gun===gun ? q.ammo+q.stock : q.otherAmmo+q.otherStock)
+                    <GUNS[gun].stock*(q.bot ? .2 : .35);
+            });
             case 3: return v.gate<=80 || v.items.some(a=>a.hp>0 && a.hp<a.maxHp*.35);
             case 4: return t.target && t.pressure>=9 && range<26;
             case 5: return range<14 && p.shield<30;
@@ -385,11 +387,28 @@ function createBots(s) {
         input.r=sn*f+c*r;
 
         const lined=enemy && Math.abs(angle(yaw-input.yaw))<.09 && Math.abs(pitch-input.pitch)<.12;
-        if (think && !p.skill && (p.role!==4 || lined) && ability(p,t,range)) actions.push('skill');
+        if (think && p.charge>=ULT_COST && (p.hero===1 ?
+            v.players.some(q=>q.down>0 || (q.hp>0 && q.hp<30)) :
+            !input.use && lined && range<55 && t.pressure>=12)) actions.push('ult');
+        else if (think && !p.skill && (p.role!==4 || lined) && ability(p,t,range)) actions.push('skill');
         if (input.use) return input;
         if (think && p.hp<35 && p.med && !actions.length) actions.push('med');
-        // Use the actual off-hand inventory on takeover and after a refill.
-        if (p.otherAmmo || p.otherStock) {
+        // Draw a melee primary before contact. Allow some distance on the
+        // way out so a moving enemy cannot lock the bot in a swap loop.
+        const primary=GUNS[p.primary];
+        if (primary.melee) {
+            const sidearm=p.gun===SIDEARM;
+            const dry=sidearm ? !p.ammo&&!p.stock : !p.otherAmmo&&!p.otherStock;
+            if (!enemy || dry || range<=primary.range+(sidearm ? .7 : 1.5)) {
+                if (sidearm) actions.push('primary');
+                input.fire=!!lined && range<=primary.range;
+                return input;
+            }
+            if (!sidearm) {
+                actions.push('secondary');
+                return input;
+            }
+        } else if (p.otherAmmo || p.otherStock) {
             if (p.gun===SIDEARM) actions.push('primary');
             else if (!p.ammo && !p.stock && !actions.includes('skill')) actions.push('secondary');
         }
@@ -400,7 +419,7 @@ function createBots(s) {
         if (lined && (!following || range<=16 && Math.abs(enemy.y-p.y)<=2)) {
             const pressure=v.surge ? 1 : Math.min(1,Math.max(0,(v.wave-3)/8));
             const rushed=pressure>0 && (enemy.wind>0 || t.close>=2);
-            if (range<2.3 && t.bash<=v.time && !p.reload && (rushed || !p.ammo || p.role===6)) {
+            if (range<=2.1 && t.bash<=v.time && !p.reload && (rushed || !p.ammo || p.role===6)) {
                 actions.push('melee');
                 t.bash=v.time+(p.role===6 ? .55 : 2.4-pressure*1.25);
                 return input;

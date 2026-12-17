@@ -1,5 +1,5 @@
 // Exercise the shipped HTML in a fresh, offline profile. Instrument only the
-// test page. No query-string cheats or extra test controls in the game.
+// test page. Pass --weapons for the three role-specific loadout checks.
 'use strict';
 const assert=require('node:assert/strict');
 const {resolve}=require('node:path');
@@ -25,6 +25,105 @@ async function run(){
         const key=k=>page.keyboard.press(k);
         const wait=ms=>page.waitForTimeout(ms);
         const until=fn=>page.waitForFunction(fn);
+        async function weapons(){
+            // Read the preview while its WebGL drawing buffer is still valid.
+            // A visible canvas alone can mask a missing model or invalid pose.
+            await page.evaluate(()=>{
+                const gl=WebGL2RenderingContext.prototype,draw=gl.drawArrays;
+                gl.drawArrays=function(...args){
+                    draw.apply(this,args);
+                    if(!this.canvas.closest('#menu'))return;
+                    const w=this.drawingBufferWidth,h=this.drawingBufferHeight;
+                    const rgba=new Uint8Array(w*h*4);
+                    this.readPixels(0,0,w,h,this.RGBA,this.UNSIGNED_BYTE,rgba);
+                    let pixels=0;
+                    for(let i=3;i<rgba.length;i+=4)if(rgba[i])pixels++;
+                    this.canvas.dataset.coverage=pixels/(w*h);
+                };
+            });
+            for(const [role,gun,offer] of [[6,6,12],[5,7,13],[4,2,null]]){
+                await action('advance');await action('role:'+role);
+                const preview=page.locator('#menu .m-model canvas');
+                await preview.waitFor();
+                const name=await page.evaluate(i=>GUNS[i].name,gun);
+                assert((await page.locator('#menu .m-weapon').innerText()).includes(name));
+                const before=Number(await preview.getAttribute('data-coverage'));
+                assert(before>.005&&before<.95,name+' preview is empty or fills the canvas');
+                await shot('preview-'+gun);
+                const box=await preview.boundingBox();
+                await preview.hover();await page.mouse.down();
+                await page.mouse.move(box.x+box.width*.65,box.y+box.height*.5);
+                await page.mouse.up();
+                assert.notEqual(Number(await preview.getAttribute('data-coverage')),before,name+' rotation');
+                await action('start');await deployment();
+                await until(()=>!!document.pointerLockElement);
+                assert.deepEqual(await page.evaluate(()=>{
+                    const p=sim.v.players[0],emit=sim.emit;
+                    window.attacks=[];
+                    sim.emit=e=>{
+                        if(e.pid===p.id&&!e.drone&&['melee','shot'].includes(e.type))
+                            attacks.push({type:e.type,gun:e.gun,weapon:e.weapon,t:sim.v.time});
+                        emit(e);
+                    };
+                    return [p.role,p.primary,p.gun];
+                }),[role,gun,gun]);
+                await until(()=>sim.v.time>.45);
+                await shot('equipped-'+gun);
+                await page.mouse.down();
+                await until(()=>attacks.length>0);
+                if(offer){
+                    assert(!await page.locator('#combat [data-h=ammo]').isVisible());
+                    assert(!await page.locator('#combat [data-h=reload]').isVisible());
+                    await shot('attack-'+gun);
+                    // Hold beyond a second possible swing. Only the saw repeats.
+                    await until(()=>sim.v.time-attacks[0].t>.65);
+                    await page.mouse.up();
+                    const events=await page.evaluate(()=>attacks);
+                    assert(events.every(e=>e.type==='melee'&&e.gun===gun&&e.weapon===gun-5));
+                    if(gun===6)assert.equal(events.length,1);
+                    else assert(events.length>=5);
+                    await until(()=>!sim.v.players[0].fireHeld);
+                    const count=await page.evaluate(()=>attacks.length);
+                    await until(()=>sim.v.time-attacks.at(-1).t>.25);
+                    assert.equal(await page.evaluate(()=>attacks.length),count);
+                    await key('2');await until(()=>sim.v.players[0].gun===SIDEARM&&!sim.v.players[0].drawing);
+                    assert(await page.locator('#combat [data-h=ammo]').isVisible());
+                    await key('1');await page.waitForFunction(i=>sim.v.players[0].gun===i,gun);
+                    await page.evaluate(()=>{
+                        Object.assign(sim.v.players[0],{x:-1.8,y:.04,z:-75,vx:0,vy:0,vz:0,cash:500});
+                    });
+                    await until(()=>sim.v.players[0].shop);
+                    await key('f');
+                    const item=i=>page.locator('button[data-buy="'+i+'"]');
+                    await item(offer).waitFor();
+                    assert(!await item(offer===12?13:12).isVisible());
+                    await shot('shop-'+gun);
+                    for(const level of [1,2]){
+                        await item(offer).click();
+                        await page.waitForFunction(([i,l])=>sim.v.players[0].upgrades[i]===l,[gun,level]);
+                    }
+                    assert(await item(offer).isDisabled());
+                    await item(6).click();await until(()=>sim.v.players[0].gun===0);
+                    await item(offer).click();
+                    await page.waitForFunction(i=>sim.v.players[0].gun===i&&sim.v.players[0].upgrades[i]===2,gun);
+                    await key('f');await until(()=>!!document.pointerLockElement);
+                }else{
+                    await until(()=>sim.v.players[0].reload>0&&sim.v.players[0].ammo===0);
+                    await shot('reload-'+gun);
+                    await until(()=>sim.v.time-attacks[0].t>GUNS[2].reload+.25);
+                    await page.mouse.up();
+                    assert(await page.evaluate(()=>{
+                        const p=sim.v.players[0];
+                        return attacks.length===1&&attacks[0].type==='shot'&&attacks[0].gun===2&&
+                            p.ammo===1&&!p.reload&&p.stock===GUNS[2].stock-1;
+                    }));
+                }
+                console.log(name,await page.evaluate(()=>attacks));
+                await key('Escape');await button('#overlay','quit');
+                if(gun!==2)await action('solo');
+            }
+            assert.deepEqual(errors,[]);console.log(channel,'weapon loadouts OK');
+        }
         async function deployment(){
             await until(()=>window.sim?.v.phase==='prep'&&sim.v.players[0].grounded);
             const spawn=await page.evaluate(()=>{
@@ -69,6 +168,10 @@ async function run(){
         await until(()=>document.fullscreenElement===document.documentElement);
         await key('F8');
         await until(()=>!document.fullscreenElement);
+        if(process.argv.includes('--weapons')){
+            await weapons();
+            return;
+        }
         if(process.argv.includes('--surge'))await action('surge');
         await shot('map');
         await action('advance');await shot('hero');await action('start');
@@ -84,7 +187,7 @@ async function run(){
         await key('p');await page.waitForSelector('.telemetry',{state:'hidden'});
         if(process.argv.includes('--surge'))assert.equal(await page.evaluate(()=>sim.v.quota),1000);
         assert.equal(await page.evaluate(()=>!!document.pointerLockElement),true);
-        await key('f');await until(()=>sim.v.players[0].mark);
+        await key('z');await until(()=>sim.v.players[0].mark);
         await wait(220);await shot('prep');
         await key('m');await page.waitForSelector('#tactical:visible');
         assert.equal(await page.locator('#tactical footer button').first().getAttribute('aria-pressed'),'true');
@@ -97,9 +200,9 @@ async function run(){
             testControls.setLook(sim.v.players[0]);
         });
         await until(()=>sim.v.players[0].shop);
-        await key('b');await page.locator('button[data-buy="3"]').click();
+        await key('f');await page.locator('button[data-buy="3"]').click();
         await until(()=>sim.v.players[0].cash===80);await shot('shop');
-        await key('b');await wait(140);await key('m');
+        await key('f');await wait(140);await key('m');
         await page.waitForSelector('#tactical:visible');
         assert.equal(await page.evaluate(()=>getComputedStyle(document.getElementById('tactical')).display),'flex');
         await shot('tactical');await key('m');await wait(180);await key('Escape');
@@ -113,16 +216,16 @@ async function run(){
         await page.mouse.down({button:'right'});
         await until(()=>sim.v.players[0].aim);
         await page.mouse.down();await wait(440);await page.mouse.up();
-        const used=await page.evaluate(()=>sim.v.players[0].ammo);
-        assert.ok(used<31);
+        const [used,capacity]=await page.evaluate(()=>[sim.v.players[0].ammo,GUNS[0].mag]);
+        assert.ok(used<capacity-1);
         await wait(250);
         assert.deepEqual(await page.evaluate(()=>[sim.v.players[0].aim,sim.v.players[0].ammo]),[true,used]);
         await page.mouse.up({button:'right'});
         await until(()=>!sim.v.players[0].aim);
-        await key('r');await until(()=>sim.v.players[0].ammo===32);
+        await key('r');await until(()=>sim.v.players[0].ammo===GUNS[0].mag);
         if(stress){
             await wait(8000);await shot('watch');
-            await wait(3900);await key('q');
+            await wait(3900);await key('e');
             await page.evaluate(()=>document.dispatchEvent(new MouseEvent('mousemove',{movementY:13,buttons:1})));
             await page.mouse.down();
             await wait(650);await shot('fire');await page.mouse.up();await wait(2800);
@@ -130,13 +233,18 @@ async function run(){
         }
         console.log('game',channel,await page.evaluate(()=>[sim.v.time,sim.v.alive,sim.v.kills,sim.v.players[0].hp]));
         await page.evaluate(()=>{
-            Object.assign(sim.v.players[0],{hp:0,down:0});
+            const p=sim.v.players[0];
+            sim.hurt(p,1000);
+            p.down=1/60;
         });
         await page.waitForSelector('#watch:visible');
-        const watching=await page.locator('#watch').innerText();
+        assert.match(await page.locator('#watch').innerText(),/秒后在附近复活/);
+        const watching=await page.locator('#watch').getAttribute('data-id');
         await key('Space');
-        await page.waitForFunction(name=>document.getElementById('watch').innerText!==name,watching);
+        await page.waitForFunction(id=>document.getElementById('watch').dataset.id!==id,watching);
         await shot('spectate');
+        await page.evaluate(()=>{sim.v.players[0].respawn=1/60;});
+        await until(()=>sim.v.players[0].hp>0 && document.getElementById('watch').hidden);
         await breach();
         await page.waitForSelector('#overlay[data-panel=over]:visible');
         await shot('end');await button('#overlay','again');
@@ -147,7 +255,7 @@ async function run(){
             Object.assign(sim.v.players[0],{x:-1.8,y:.04,z:-75,vx:0,vy:0,vz:0,cash:470});
         });
         await until(()=>sim.v.players[0].shop);
-        await key('b');
+        await key('f');
         const scatter=page.locator('button[data-buy="8"]');
         for(const [name,cash] of [['Ⅰ',385],['Ⅱ',270],['Ⅲ',75]]){
             await scatter.click();
@@ -159,7 +267,7 @@ async function run(){
         assert((await scatter.innerText()).includes('满级'));
         await page.locator('button[data-buy="6"]').click();
         await until(()=>sim.v.players[0].gun===0&&sim.v.players[0].cash===0);
-        await key('b');
+        await key('f');
         if(stress){
             for(const n of [4000,8000]){
                 await page.evaluate(({n,wide})=>{

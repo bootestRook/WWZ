@@ -2,13 +2,14 @@ function initTrigger(p) {
     const other = GUNS[p.gun === SIDEARM ? p.primary : SIDEARM];
     p.otherAmmo = other.mag;
     p.otherStock = other.stock;
-    p.fireDelay = p.fireQueue = p.swing = p.bloom = 0;
+    p.shotNumber = p.fireDelay = p.fireQueue = p.swing = p.bloom = 0;
     p.fireHeld = p.drawing = false;
 }
 function startDraw(p) {
-    p.reload = p.bloom = p.fireQueue = 0;
+    p.reload = p.bloom = p.fireQueue = p.swing = 0;
     p.fireDelay = Math.max(p.fireDelay,.21);
     p.drawing = true;
+    p.aim = false;
 }
 function settledBloom(p,dt) {
     return Math.max(0,p.bloom-dt*(p.aim ? 2.4 : 1.55));
@@ -22,7 +23,7 @@ function predictTrigger(p,input,dt,effect) {
     const delay = p.fireDelay > 0 ? p.fireDelay-dt : 0;
     p.fireDelay = delay > 1e-7 ? delay : 0;
     if (!p.fireDelay) p.drawing = false;
-    p.swing = Math.max(0,p.swing-dt);
+    p.swing = p.swing > dt+1e-7 ? p.swing-dt : 0;
     p.fireQueue = Math.max(0,p.fireQueue-dt);
     p.bloom = settledBloom(p,dt);
     p.skill = Math.max(0,p.skill-dt);
@@ -51,13 +52,28 @@ function predictTrigger(p,input,dt,effect) {
         startDraw(p);
         effect?.(p,'swap');
     }
-    if (!p.swing && actions.includes('melee')) {
+    const g = GUNS[p.gun];
+    const using = input.use && p.progress > 0;
+    const bash = actions.includes('melee');
+    if (g.melee) {
+        p.aim = false;
+        if (using) { p.fireQueue = 0; return false; }
+        if (tapped || bash) p.fireQueue = p.drawing ? p.fireDelay+dt : .12;
+        if (!p.fireDelay && (p.fireQueue > 1e-7 || (input.fire && (g.auto || p.bot)))) {
+            p.fireQueue = 0;
+            p.fireDelay = delay+g.interval;
+            p.swing = g.interval;
+            effect?.(p,'melee');
+        }
+        return false;
+    }
+    if (!p.swing && !p.drawing && !using && bash) {
         p.swing = p.role === 6 ? .42 : .62;
         p.fireDelay = Math.max(p.fireDelay,.29,p.swing-.27);
         p.reload = p.fireQueue = 0;
         effect?.(p,'melee');
     }
-    const busy = p.swing > .27 || (input.use && p.progress > 0);
+    const busy = p.swing > .27 || using;
     // A draw or deliberate reload cancel commits one press through the
     // previous shot's cooldown. Ordinary early taps have a shorter lifetime.
     if (!busy && tapped) {
@@ -75,15 +91,24 @@ function predictTrigger(p,input,dt,effect) {
     p.aim = !!input.aim && !busy && !p.reload;
     if (busy) { p.fireQueue = 0; return false; }
     if (p.reload) return false;
-    const g = GUNS[p.gun];
     const manual = !tapped && actions.includes('reload') && p.ammo < g.mag && p.stock;
     if (!manual && !p.fireDelay && p.ammo && (p.fireQueue > 1e-7 || (input.fire && (g.auto || p.bot)))) {
         p.ammo--;
+        p.shotNumber++;
         p.fireQueue = 0;
         const rapid = p.role === 0 && p.buff > 0;
         p.bloom = Math.min(1,p.bloom+(rapid ? .14 : .31));
-        // Carry sub-frame remainder across shots, never across idle time.
-        p.fireDelay = delay + g.interval*(rapid ? .62 : 1);
+        // A single-shot weapon cycles by loading its next round. A second
+        // cooldown would double its cycle and prevent drawing the sidearm.
+        if (g.mag===1) {
+            if (p.stock) {
+                p.reload = g.reload;
+                effect?.(p,'reload');
+            }
+        } else {
+            // Carry sub-frame remainder across shots, never across idle time.
+            p.fireDelay = delay + g.interval*(rapid ? .62 : 1);
+        }
         return true;
     }
     if (manual || (!p.ammo && !p.fireDelay && p.stock)) {
@@ -98,8 +123,10 @@ function predictTrigger(p,input,dt,effect) {
 function createCombat(s) {
     const v = s.v, eye = 1.66;
     const timers = new WeakMap();
+    v.fields = [];
     for (const p of v.players) {
-        p.upgrades = Array(SIDEARM).fill(0);
+        p.charge = 0;
+        p.upgrades = Array(GUNS.length).fill(0);
         initTrigger(p);
     }
     function state(p) {
@@ -131,15 +158,17 @@ function createCombat(s) {
     }
     function refill(p,stocksOnly=false) {
         const a = GUNS[p.gun], b = GUNS[p.gun === SIDEARM ? p.primary : SIDEARM];
+        // Refills can supply shells but never chamber one, even while stowed.
+        const load = !stocksOnly && a.mag>1, loadOther = !stocksOnly && b.mag>1;
         const needed = p.stock < a.stock || p.otherStock < b.stock ||
-            (!stocksOnly && (p.ammo < a.mag || p.otherAmmo < b.mag));
+            (load && p.ammo < a.mag) || (loadOther && p.otherAmmo < b.mag);
         p.stock = a.stock;
         p.otherStock = b.stock;
-        if (!stocksOnly) {
+        if (load) {
             p.ammo = a.mag;
-            p.otherAmmo = b.mag;
             p.reload = 0;
         }
+        if (loadOther) p.otherAmmo = b.mag;
         return needed;
     }
 
@@ -182,6 +211,9 @@ function createCombat(s) {
         [[0,1.45,.03,.045],[1,1.50,.25,.045]],
         [[0,1.05,.54,.045]]
     ];
+    // Clip 4 is a low crawl for street runners and a leap for ambushers.
+    const crawl = [[0,.50,.72,.045],[.65,.50,.72,.045],[.74,.67,.696,.045],
+        [.83,.865,.63,.045],[.91,1.154,.48,.045],[1,1.49,.345,.045]];
     // Intersect a local, non-uniformly scaled sphere. Only bulky anatomy
     // adds a volume; expanding the whole cylinder also widens the ankles.
     function ellipsoid(x,y,z,dx,dy,dz,w,h,d) {
@@ -207,7 +239,8 @@ function createCombat(s) {
             const sin=Math.sin(e.yaw), cos=Math.cos(e.yaw);
             const leanX = -sin*k, leanZ = -cos*k;
             let height=1.49, reach=.345, sole=.045;
-            const action=e.action|0, keys=landmarks[action];
+            const action=e.action|0, crawling=e.kind===0 && action===4;
+            const keys=crawling ? crawl : landmarks[action];
             if (keys) {
                 let phase=e.action-action;
                 if (action===7) phase*=phase;
@@ -250,12 +283,16 @@ function createCombat(s) {
                     if (first <= Math.min(leave,Math.max(top,bottom))) bt = first;
                 }
             }
-            if (e.kind===3 || e.kind===6 || e.kind===7 && e.hp>v.infectedHp[7]*.55) {
+            const prone=crawling && e.action<4.83;
+            if (prone || e.kind===3 || e.kind===6 || e.kind===7 && e.hp>v.infectedHp[7]*.55) {
                 // Local +X is the shield arm and -Z points forward. A single
                 // contact wins even where armour and flesh overlap.
                 const lx=x*cos-z*sin, lz=x*sin+z*cos, vx=dx*cos-dz*sin, vz=dx*sin+dz*cos;
                 let extra;
-                if (e.kind===3)
+                if (prone)
+                    extra=ellipsoid(lx,y+.34*k,lz-.065*k,vx,dy,vz,
+                        .29*k+margin,.25*k+margin,.58*k+margin);
+                else if (e.kind===3)
                     extra=ellipsoid(lx-side*k,y+(height-.20)*k,lz-.61*reach*k,vx,dy,vz,
                         .44*k+margin,.20*k+margin,.29*k+margin);
                 else if (e.kind===6)
@@ -282,14 +319,14 @@ function createCombat(s) {
         }
         return contacts.length ? contacts[0].distance : wall;
     }
-    // The optional mass-wave rule couples a direct hit to nearby targets.
+    // Only wave attackers can trigger or receive the mass-wave pulse.
     // One discharge per cooldown, including multi-contact and scatter shots.
     function pulse(p,t,origin,tier) {
         const hits=[];
         for (const e of s.horde.near(origin.x,origin.z,6)) {
             // The pulse spreads out from the first contact. It must not
             // double the damage to the runner under the crosshair.
-            if (e===origin || Math.abs(e.y-origin.y)>2.5 || !s.clear(origin,e)) continue;
+            if (e===origin || e.roamer || Math.abs(e.y-origin.y)>2.5 || !s.clear(origin,e)) continue;
             s.horde.damage(e,[48,70,112][tier],p);
             hits.push(Math.round(e.x*10),Math.round((e.y+1)*10),Math.round(e.z*10));
             if (hits.length===(p.bot ? 24 : 36)) break;
@@ -389,41 +426,60 @@ function createCombat(s) {
             const killed=s.horde.damage(c.e,damage,p,c.head,true);
             impact(impacts ??= [],p,c,rays[c.ray],rays[c.ray+1],rays[c.ray+2],killed);
         }
-        const shot = {type:'shot',pid:p.id,seq,gun:p.gun,x:p.x,y:p.y+eye,z:p.z,tx,ty,tz,hit:!!impacts,head};
+        const shot = {type:'shot',pid:p.id,seq,shotNumber:p.shotNumber,gun:p.gun,x:p.x,y:p.y+eye,z:p.z,tx,ty,tz,hit:!!impacts,head};
         if (impacts) shot.impacts = impacts;
         if (g.blast && blastRay>=0) detonate(shot,p,g.blast[tier],blastRay);
-        if (v.surge && (!p.bot || v.flank) && origin && v.time>=(t.pulse||0)) pulse(p,t,origin,tier);
+        if (v.surge && v.phase==='wave' && origin && !origin.roamer &&
+            (!p.bot || v.flank) && v.time>=(t.pulse||0)) pulse(p,t,origin,tier);
         s.surfaces?.shot(shot,rays,g.pellets);
         s.emit(shot);
     }
 
     function melee(p) {
+        const quick = !GUNS[p.gun].melee;
+        const gun = quick ? CLUB : p.gun, g = GUNS[gun];
+        const reach = quick ? 2.1 : g.range;
+        const limit = quick ? (p.role===6 ? 3 : 2) : g.targets;
+        const damage = quick ? (p.role===6 ? 116 : 58) : g.damage[p.upgrades[gun]];
         const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-        let count = 0;
-        for (const e of s.horde.near(p.x,p.z,2.7)) {
-            const x = e.x-p.x, z = e.z-p.z;
-            if (Math.abs(e.y-p.y) > 1.6 || x*fx+z*fz < .28*Math.hypot(x,z) || !s.clear(p,e)) continue;
-            e.stun = Math.max(e.stun,.56);
-            s.horde.damage(e,p.role === 6 ? 116 : 58,p);
-            if (++count === (p.role === 6 ? 7 : 4)) break;
+        const ev = {type:'melee',pid:p.id,seq:p.seq,gun,weapon:g.melee,quick,
+            x:p.x,y:p.y,z:p.z,hit:false,kill:false};
+        // Resolve the front rank first, independent of the horde grid order.
+        const targets = [];
+        for (const e of s.horde.near(p.x,p.z,reach)) {
+            const x = e.x-p.x, z = e.z-p.z, y = e.y-p.y;
+            const flat = Math.hypot(x,z), dist = Math.hypot(flat,y);
+            if (dist>reach || Math.abs(y)>1.5 || x*fx+z*fz<g.cosine*flat) continue;
+            if (Math.abs(p.pitch-Math.atan2(y,flat))>1.12 || !s.clear(p,e)) continue;
+            targets.push({e,dist});
         }
-        s.emit({type:'melee',pid:p.id,x:p.x,y:p.y,z:p.z,hit:count>0});
+        targets.sort((a,b)=>a.dist-b.dist || a.e.id-b.e.id);
+        for (const {e,dist} of targets.slice(0,limit)) {
+            if (gun!==SAW || !e.kind) e.stun=Math.max(e.stun,g.stun);
+            const killed=s.horde.damage(e,damage,p,false,true);
+            const edge=Math.min(.7,.3*e.scale/Math.max(.01,dist));
+            const x=e.x+(p.x-e.x)*edge, y=e.y+1.08*e.scale, z=e.z+(p.z-e.z)*edge;
+            if (!ev.hit) Object.assign(ev,{hit:true,tx:x,ty:y,tz:z,impacts:[]});
+            ev.kill ||= killed;
+            ev.impacts.push(e.id,Math.round(x*100),Math.round(y*100),Math.round(z*100),killed?6:4);
+        }
+        s.emit(ev);
+    }
+    function aimPoint(p,limit) {
+        const dx = -Math.sin(p.yaw)*Math.cos(p.pitch), dy = Math.sin(p.pitch);
+        const dz = -Math.cos(p.yaw)*Math.cos(p.pitch);
+        const wall = s.trace.shot(p.x,p.y+eye,p.z,dx,dy,dz,limit);
+        const contact=trace(p,dx,dy,dz,wall,1,candidates(p,dx,dy,dz,wall));
+        if (contact>=limit) return null;
+        const d=Math.max(0,contact-.18);
+        return {x:p.x+dx*d,y:p.y+eye+dy*d,z:p.z+dz*d};
     }
     function shock(p) {
         const close = p.role === 6;
-        let x=p.x, y=p.y+1, z=p.z;
-        let hit = false;
-        if (!close) {
-            const dx = -Math.sin(p.yaw)*Math.cos(p.pitch), dy = Math.sin(p.pitch);
-            const dz = -Math.cos(p.yaw)*Math.cos(p.pitch);
-            const wall = s.trace.shot(p.x,p.y+eye,p.z,dx,dy,dz,105);
-            const contact=trace(p,dx,dy,dz,wall,1,candidates(p,dx,dy,dz,wall));
-            hit=contact<105;
-            const d = Math.max(0,contact-.18);
-            x += dx*d;
-            y = p.y+eye+dy*d;
-            z += dz*d;
-        }
+        const point=close ? {x:p.x,y:p.y+1,z:p.z} : aimPoint(p,105);
+        if (!point) return false;
+        const {x,y,z}=point;
+        let hit = !close;
         const radius = close ? 6 : 8;
         const origin = {x,y:y-1,z};
         for (const e of s.horde.near(x,z,radius)) {
@@ -508,11 +564,91 @@ function createCombat(s) {
         return true;
     }
 
+    function ultHit(p,e,power) {
+        s.horde.damage(e,power,p,false,false,'ult');
+    }
+    // Cast from the actual eye position. Test each target as well as the
+    // centre ray so neither the edges of the beam nor locks can clip cover.
+    function volley(p,ev) {
+        const beam=p.hero===0;
+        const dx=-Math.sin(p.yaw)*Math.cos(p.pitch), dy=Math.sin(p.pitch);
+        const dz=-Math.cos(p.yaw)*Math.cos(p.pitch);
+        const {x,y,z}=ev;
+        const limit=beam?s.trace.shot(x,y,z,dx,dy,dz,85):70;
+        const targets=[];
+        for (const e of s.horde.near(x,z,limit+2.5)) {
+            const a=e.x-x,b=e.y+1.05*e.scale-y,c=e.z-z;
+            const u=a*dx+b*dy+c*dz, d2=a*a+b*b+c*c;
+            if (u<=0 || u>limit) continue;
+            if (beam ? d2-u*u>2.5**2 : d2>limit**2 || u*u<.75*d2) continue;
+            targets.push({e,a,b,c,d:Math.sqrt(d2)});
+        }
+        if (beam) Object.assign(ev,{tx:x+dx*limit,ty:y+dy*limit,tz:z+dz*limit});
+        else {
+            targets.sort((a,b)=>a.d-b.d || a.e.id-b.e.id);
+            ev.hits=[];
+        }
+        let count=0;
+        for (const {e,a,b,c,d} of targets) {
+            if (s.trace.shot(x,y,z,a/d,b/d,c/d,d)<d-.03) continue;
+            ultHit(p,e,beam?1200:760);
+            count++;
+            if (!beam) {
+                ev.hits.push(e.x,y+b,e.z);
+                if (count===24) break;
+            }
+        }
+        return count;
+    }
+    function ultimate(p) {
+        if (p.charge<ULT_COST) return;
+        const ev={type:'ult',pid:p.id,hero:p.hero,x:p.x,y:p.y+eye,z:p.z};
+        if (p.hero===1) {
+            ev.y=p.y;
+            for (const q of v.players) {
+                if (q.down>0) {
+                    s.revive(q,100);
+                    p.saves++;
+                }
+                if (q.hp<=0) continue;
+                q.hp=100;
+                q.shield=180;
+            }
+        } else if (p.hero===2) {
+            const at=aimPoint(p,85);
+            if (!at) return note(p,'瞄准 85 米内的地面或敌人');
+            Object.assign(ev,at);
+            v.fields.push({...at,pid:p.id,start:v.time,end:v.time+9,radius:11,next:v.time});
+        } else if (!volley(p,ev)) return note(p,'准星前方没有可命中的敌人');
+        p.charge=0;
+        s.emit(ev);
+    }
+    // Fields keep their lifetime and owner even when the caster goes down.
+    function tickFields() {
+        for (let i=v.fields.length-1;i>=0;i--) {
+            const f=v.fields[i];
+            if (v.time+1e-7>=f.end) {
+                v.fields.splice(i,1);
+                continue;
+            }
+            if (v.time+1e-7<f.next) continue;
+            f.next+=.5;
+            const owner=v.players.find(q=>q.id===f.pid);
+            const origin={x:f.x,y:f.y-1.05,z:f.z};
+            for (const e of s.horde.near(f.x,f.z,f.radius)) {
+                if ((e.x-f.x)**2+(e.y+1.05*e.scale-f.y)**2+(e.z-f.z)**2>f.radius**2 ||
+                    !s.clear(origin,e)) continue;
+                e.stun=Math.max(e.stun,.65);
+                ultHit(owner,e,170);
+            }
+        }
+    }
     function tick(p,input,dt) {
         const t = state(p), actions = input.actions || [];
         t.drone = Math.max(0,t.drone-dt);
         t.notice = Math.max(0,t.notice-dt);
         const bloom = settledBloom(p,dt);
+        if (actions.includes('ult') && p.hp>0) ultimate(p);
         const fired = predictTrigger(p,input,dt,effect);
         if (p.role === 7 && p.buff && !t.drone) drone(p,t);
         if (actions.includes('med')) {
@@ -526,5 +662,5 @@ function createCombat(s) {
         }
         if (fired) shoot(p,t,GUNS[p.gun],input.seq ?? p.seq,bloom);
     }
-    return {tick,refill,equip};
+    return {tick,tickFields,refill,equip};
 }

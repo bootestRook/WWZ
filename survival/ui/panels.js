@@ -20,7 +20,9 @@ function createPanels(root,send) {
         8:'M3 21l6-7m12 7-6-7M12 12v10M2 11l3-4 3 4m8 0 3-4 3 4M9 7l3-4 3 4',
         9:'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0M12 1v7m0 8v7M1 12h7m8 0h7',
         10:'M12 2l9 4v7l-9 9-9-9V6zM8 7v5l4 4 4-4V7',
-        11:'M5 22V5h14v17zM9 2h6M8 18h8M8 14h8M8 10h8'
+        11:'M5 22V5h14v17zM9 2h6M8 18h8M8 14h8M8 10h8',
+        12:'M2 19l5-5 3 3-5 5zM8 15 18 3q3-3 4 1L10 17M5 16l3 3',
+        13:'M2 13h10v8H2zM4 13V9h5v4M12 16l9-9q3-5-2-5L9 12M6 17h3M15 14l2 2m1-5 2 2'
     };
     const icon=k=>`<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor"
         stroke-width="1.85" stroke-linejoin="round">${'<path d="'+signs[k]+'"/>'}</svg>`;
@@ -48,9 +50,10 @@ function createPanels(root,send) {
             <footer>${action('fullscreen','切换全屏','full')}${action('close','完成','next',true)}</footer>`;
     }
     function pause({lan}) {
-        const controls=[['WASD','移动'],['Shift','冲刺'],['空格','跳跃'],['左键','开火'],['右键','瞄准'],['R','换弹'],
-            ['1 / 2 · 滚轮','切换武器'],['V','近战'],['Q','职业技能'],['G','使用医疗包'],['按住 E','搜索或救援'],
-            ['B','打开物资站'],['M','战术地图'],['T','提前就绪'],['F / 中键','小队标记'],['P','性能数据'],['Esc','战场菜单']];
+        const controls=[['WASD','移动'],['Shift','冲刺'],['空格','跳跃'],['左键','开火或挥棍'],['按住左键','电锯切割'],['右键','瞄准'],
+            ['R','换弹'],['1 / 2 · 滚轮','主副切换'],['V','快速近战'],['Q','角色大招'],['E','职业技能'],['C','发射或松开钩锁'],
+            ['G','使用医疗包'],['按住 F','搜索或救援'],['F','开关物资站'],['M','战术地图'],['T','提前就绪'],
+            ['Z / 中键','小队标记'],['P','性能数据'],['Esc','战场菜单']];
         return header(lan?'战场菜单':'已暂停',position())+`
             <div class="p-pause">
                 <nav>${lan?`<div class="p-live">${icon('alert')}联机对局仍在继续</div>`:''}
@@ -62,7 +65,10 @@ function createPanels(root,send) {
                     `<div><kbd>${key}</kbd>${desc}</div>`).join('')}</div>
             </div>`;
     }
-    function shop() {
+    function shop({p}) {
+        const primary=ROLES[p.role].weapon;
+        const weapons=[6,7,8,9,10,11];
+        if(GUNS[primary].melee)weapons.unshift(SHOP.findIndex(item=>item.equip===primary));
         const offer=i=>{
             const {name,desc,cost}=SHOP[i];
             return `<button data-buy="${i}">${icon(i)}<span><strong>${name}</strong><small>${desc}</small></span>
@@ -73,7 +79,7 @@ function createPanels(root,send) {
                 <div><h3>补给与布防<small>核心 ${live('gate')}　医疗包 ${live('med')}</small></h3>
                     ${[0,1,2,3,4,5].map(offer).join('')}</div>
                 <div><h3>武器与储备<small>应急蓄能 ${live('bank')}</small></h3>
-                    ${[6,7,8,9,10,11].map(offer).join('')}</div>
+                    ${weapons.map(offer).join('')}</div>
             </div>
             <footer><div role="status">${live('feedback')}</div>${action('close','返回防区','next',true)}</footer>`;
     }
@@ -131,7 +137,7 @@ function createPanels(root,send) {
         if(performance.now()>=until)setText('feedback','布防位置　'+FRONTS[v.front]);
         for(const button of offers){
             const i=+button.dataset.buy;
-            const gun=i-6,weapon=gun>=0&&gun<SIDEARM;
+            const gun=SHOP[i].equip,weapon=gun!==undefined;
             const equipped=weapon&&p.primary===gun;
             const upgrade=equipped ? GUNS[gun].upgrades[p.upgrades[gun]] : undefined;
             const id=upgrade??i,offer=SHOP[id];
@@ -143,7 +149,8 @@ function createPanels(root,send) {
             }
             if(i===0){
                 const label=button.querySelector('small');
-                const desc=v.phase==='wave'?'交战中仅补充主副武器备弹':offer.desc;
+                const desc=GUNS[p.primary].melee ? (v.phase==='wave'?'交战中仅补充副手备弹':'补满副手弹药') :
+                    v.phase==='wave'?'交战中仅补充主副武器备弹':p.primary===2?'补充散射备弹和副手弹药':offer.desc;
                 if(label.textContent!==desc)label.textContent=desc;
             }
             const disabled=i===1 && p.med>=3?'已满':i===2 && v.gate>=100?'完好':

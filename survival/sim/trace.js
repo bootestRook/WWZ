@@ -209,8 +209,8 @@ function createTrace(objects,meshes) {
         const distance = trace(x,y,z,dx,dy,dz,limit,throughNet);
         return index < 0 ? null : {distance, index};
     };
-    trace.contact = (x,y,z,dx,dy,dz,limit) => {
-        const distance=trace.shot(x,y,z,dx,dy,dz,limit);
+    trace.contact = (x,y,z,dx,dy,dz,limit,throughNet=true) => {
+        const distance=trace(x,y,z,dx,dy,dz,limit,throughNet);
         if (index<0) return null;
         const point=[x+dx*distance,y+dy*distance,z+dz*distance];
         const {shape,offset}=contact, {m,model}=shape;

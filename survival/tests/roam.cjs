@@ -60,7 +60,7 @@ test('散群避开墙体、悬空点、物资和玩家，在原地附近走停',
     assert.equal(s.v.sent,0);
 });
 
-test('警戒受视线限制，奔跑可惊动同群，失去目标后沿来路返回',()=>{
+test('隔墙不会首次发现，发现后绕过长墙继续追，玩家倒地才解除',()=>{
     const s=match(box(4,2,0,.5,4,40)),p=s.player;
     s.horde.repopulate([{x:0,z:0,count:4}]);
     Object.assign(p,{x:6,z:0,run:true});
@@ -73,9 +73,32 @@ test('警戒受视线限制，奔跑可惊动同群，失去目标后沿来路�
     assert(p.hp<5000 && s.enemies.every(e=>e.target===p));
     const hp=p.hp;
     Object.assign(p,{x:6,z:13});
-    s.run(420);
+    s.run(90);
     assert.equal(p.hp,hp);
-    assert(s.enemies.every(e=>!e.target && !e.trail && e.x<3.41 && Math.hypot(e.x,e.z)<4.31));
+    assert(s.enemies.every(e=>e.target===p));
+    s.run(330);
+    assert(p.hp<hp && s.enemies.every(e=>e.target===p && e.x>4.59));
+    p.hp=0;
+    s.run(30);
+    assert(s.enemies.every(e=>!e.target && !e.trail && e.x>4.59));
+});
+
+test('散群持续追出原街区，震退和眩晕只打断动作',()=>{
+    const s=match(),p=s.player;
+    s.horde.repopulate([{x:0,z:0,count:1}]);
+    const [e]=s.enemies;
+    Object.assign(p,{x:0,z:5,run:true});
+    s.run(15);
+    assert.equal(e.target,p);
+    p.z=110;
+    s.run(720);
+    const z=e.z;
+    assert(z>50 && e.target===p);
+    e.repel=.55;e.stun=1.25;
+    s.run(60);
+    assert(e.z<z-2 && e.target===p);
+    s.run(900);
+    assert(e.z>108 && e.target===p && p.hp<5000);
 });
 
 test('一击倒地也会惊动附近同伴，隔街的另一群不联动',()=>{
@@ -106,13 +129,13 @@ test('近处打空也会惊动可见散群，隔墙和远处不响应',()=>{
     assert(s.enemies.every(e=>(e.target===p)===(e.roamer.z===20)));
 });
 
-test('开波保留近身散群、追击名额和快照，只有主潮计入核心防守结算',()=>{
+test('整群都可追击，开波保留散群和快照，只有主潮计入核心防守结算',()=>{
     const s=match(),p=s.player,{v,horde,enemies}=s;
     horde.repopulate([{x:100,z:100,count:7},{x:-100,z:-100,count:4}]);
     Object.assign(p,{x:100,z:105});
     s.run(30);
     const pursuing=enemies.filter(e=>e.target===p);
-    assert.equal(pursuing.length,5);
+    assert.equal(pursuing.length,7);
     v.phase='wave';
     horde.begin();
     s.run(1);
@@ -145,6 +168,28 @@ test('开波保留近身散群、追击名额和快照，只有主潮计入核�
     assert.equal(v.roaming,0);
 });
 
+test('独行者不会截断后续大群，散群和主潮按相同难度和时间成长',()=>{
+    for(const [difficulty,initial,late] of [[0,90,104],[1,117,136],[2,144,167]]){
+        const {v,horde,enemies}=match();
+        v.difficulty=difficulty;
+        horde.repopulate([{x:0,z:0,count:1},{x:40,z:0,count:12}]);
+        assert.equal(v.roaming,13);
+        assert.equal(horde.near(0,0,5).length,1);
+        assert(enemies.every(e=>e.maxHp===initial && e.hp===initial));
+        horde.damage(enemies[0],24,v.players[0]);
+        const {actors}=decodeState(encodeState(v,enemies));
+        assert.equal(actors[6],initial-24);
+        assert.equal(actors[16],initial);
+        horde.repopulate([]);
+        v.wave=25;
+        v.time=2400;
+        horde.repopulate([{x:0,z:210,count:1}]);
+        assert.equal(enemies[0].hp,late);
+        horde.burst(1);
+        assert.equal(enemies[0].hp,late);
+    }
+});
+
 test('新散群与同一时刻的主潮同步成长，保留的追击者不回血也不加速',()=>{
     const s=match(),p=s.player,{v,horde,enemies}=s;
     horde.repopulate([{x:0,z:0,count:3}]);
@@ -169,17 +214,17 @@ test('新散群与同一时刻的主潮同步成长，保留的追击者不回�
     for(const [i,e] of enemies.entries())assert.equal(actors[i*10+6],e.hp);
 });
 
-test('波间保留前方远处露头的旧群，目视范围不刷入新群，多波不累积',()=>{
-    const s=match(box(0,.65,-30,20,1.3,1)),p=s.player;
+test('波间保留近身散群，不看玩家朝向，多波不累积',()=>{
+    const s=match(),p=s.player;
+    s.horde.repopulate([{x:0,z:-22,count:4},{x:0,z:210,count:5}]);
+    const nearby=s.enemies.filter(e=>e.z<0);
+    assert.equal(nearby.length,4);
     Object.assign(p,{x:0,z:0});
-    s.horde.repopulate([{x:0,z:-220,count:4},{x:0,z:210,count:5}]);
-    const visible=s.enemies.filter(e=>e.z<0);
-    assert.equal(visible.length,4);
-    assert(visible.every(e=>!s.clear(p,e)));
     for(s.v.wave=2;s.v.wave<=10;s.v.wave++) {
-        s.horde.repopulate([{x:0,z:-100,count:4},{x:0,z:100,count:5}]);
+        p.yaw+=Math.PI;
+        s.horde.repopulate([{x:0,z:-22,count:4},{x:0,z:100,count:5}]);
         assert.equal(s.v.roaming,9);
-        assert.deepEqual(s.enemies.filter(e=>e.z<0),visible);
+        assert.deepEqual(s.enemies.filter(e=>e.z<0),nearby);
         assert.equal(s.horde.near(0,100,6).length,5);
     }
 });
@@ -206,14 +251,14 @@ test('实景整备期会受袭，最后一名主潮敌人倒下后结算换点�
     assert.equal(v.phase,'wave');
     assert.equal(v.alive,1);
     assert(enemies.includes(guard));
-    horde.damage(enemies.find(e=>!e.roamer),1000,p);
+    horde.damage(enemies.find(e=>e.lane),1000,p);
     for(let i=0;i<65 && v.phase==='wave';i++) s.step();
     assert.equal(v.phase,'prep');
     assert.equal(v.cleared,1);
     assert.equal(v.wave,2);
     assert.equal(v.gate,100);
     assert.equal(v.alive,0);
-    assert.equal(v.roaming,enemies.length);
+    assert.equal(v.roaming+v.pursuing,enemies.length);
     assert(enemies.includes(guard) && guard.target===p);
     assert(enemies.some(e=>!before.has(e)));
     assert([...before].some(e=>!enemies.includes(e)));

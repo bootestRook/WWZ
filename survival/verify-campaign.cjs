@@ -71,7 +71,7 @@ function instrument(id,seats,createPilot){
             Object.defineProperty(c,'angle',{get:()=>aim||angle.call(c)});
             c.sample=()=>{
                 if(!v)return {yaw:0,pitch:0,actions:[]};
-                driver??=createPilot(createLanes(),createTrace(defenceObjects(world.objects)),id,seats,createWayfinder);
+                driver??=createPilot(createLanes(),createTrace(defenceObjects(world.objects)),id,seats,createWayfinder,GUNS);
                 const list=latest?.actors||actorData(s.enemies,actors?.buffer);
                 actors=list;
                 const cmd=driver(v,p,list);

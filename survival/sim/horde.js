@@ -2,8 +2,9 @@
 // No camera or draw distance participates in wave completion.
 function createHorde(s) {
     const v = s.v, actors = s.enemies;
+    const grid = createChaseGrid(s);
     const size = [1, 1.07, .92, 1.34, 1.12, 1.04, 1.13, 1.18];
-    // A fresh runner takes three rifle hits or four SMG hits to the body.
+    // Base health on Normal, before difficulty and survival growth.
     const health = [90, 150, 135, 360, 195, 145, 130, 245];
     const baseDamage = [8, 7, 11, 20, 8, 10, 23, 14];
     const speed = [5.15, 4.6, 6.6, 5, 4.8, 6.3, 5.85, 4.45];
@@ -15,21 +16,23 @@ function createHorde(s) {
     const bucket = (x,z) => ((x & 255)<<8) | (z & 255);
     let serial = 0, frame = 0, time = 0, next = 0, frenzy = 0, flank = -1;
     let hallPressure=0;
-    v.roaming = v.roamKills = 0;
+    v.roaming = v.roamKills = v.pursuing = v.pursuitKills = 0;
     v.acid=[];
 
     function index() {
         cells.fill(0);
-        let roaming=0, besiegers=0;
+        let roaming=0, pursuing=0, besiegers=0;
         for (let i = 0; i < actors.length; i++) {
             const e = actors[i], k = bucket(cell(e.x),cell(e.z));
             if (e.roamer) roaming++;
+            else if (e.pursuer) pursuing++;
             else if (e.siege && !e.trail) besiegers++;
             e.next = cells[k] - 1;
             cells[k] = i + 1;
         }
         v.roaming=roaming;
-        v.alive=actors.length-roaming;
+        v.pursuing=pursuing;
+        v.alive=actors.length-roaming-pursuing;
         // About two dozen bodies fit on the exposed faces. As their
         // queue fills, back up the approach without stopping reinforcements.
         hallPressure=Math.min(.95,Math.max(0,besiegers-24)/48);
@@ -183,7 +186,8 @@ function createHorde(s) {
         if (progress !== growth) {
             growth = progress;
             const strength = [.75,1,1.23][v.difficulty] * (1 + .5*growth);
-            v.infectedHp = health.map(base => Math.round(base*(1 + .16*growth)));
+            const vitality = (1 + .3*v.difficulty) * (1 + .16*growth);
+            v.infectedHp = health.map(base => Math.round(base*vitality));
             strikes = baseDamage.map(base => Math.round(base*strength));
         }
         const hp = v.infectedHp[kind];
@@ -192,12 +196,12 @@ function createHorde(s) {
             hit:0, attack:0, head:false, stun:0, repel:0, vault:0, next:-1,
             lane, roamer, d:distance, i:0, side:(s.rand()-.5)*.4, target:null, trail:null,
             pace:speed[kind]*(.9 + .19*s.rand())*(1 + .2*growth),
-            delay:.45, wind:0, chase:0, special:null, readyAt:0, action:0, recover:0, mantle:null, crossing:null,
+            delay:.45, wind:0, nav:null, special:null, readyAt:0, action:0, recover:0, mantle:null, crossing:null,
             siege:false, scream:kind===1,
             climbing:null, tries:0, shiftX:0, shiftZ:0, home:0, px:0,pz:0, link:0,
             avoidX:0,avoidZ:0, wing:0, pursueAt:0};
         actors.push(e);
-        if (roamer) return e;
+        if (!lane) return e;
         e.home=e.side;
         place(e);
         lane.count++;
@@ -206,39 +210,52 @@ function createHorde(s) {
         return e;
     }
 
-    // Guard what a player could be watching out to the crowd draw distance.
-    // A car hood can hide the chest ray without hiding the head.
-    function watched(p,e) {
-        const dx=e.x-p.x,dz=e.z-p.z,d2=dx*dx+dz*dz;
-        if (d2>320**2 || dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw)>0) return false;
-        const dy=e.y+1.55-(p.y+1.66),d=Math.sqrt(d2+dy*dy);
-        return d<.1 || s.trace.shot(p.x,p.y+1.66,p.z,dx/d,dy/d,dz/d,d)>=d-.06 || s.clear(p,e);
+    function pursue(spot,p){
+        const e=spawn(null,0,0);
+        e.pursuer=true;
+        e.lip=spot.lip;
+        // 4 is a pounce for leapers and a low crawl for ordinary runners.
+        // Start prone in the blind side passage, behind the return wall.
+        e.exit=spot;
+        e.action=4;
+        spot.phase=0;
+        e.y=spot.y+(spot.sill||0);
+        crawl(e,spot,0);
+        e.target=p;
+        e.trail=[spot.x,spot.y,spot.z];
     }
-    // Current targets still count against the per-player chase budget.
+
+    // Keep nearby ambient patrols in place between waves. Reinforcements
+    // use the wall openings independently of these patrols.
+    function nearbyPatrol(spot) {
+        return v.players.some(p=>(p.hp>0 || p.down>0) && Math.abs(spot.y-p.y)<2 &&
+            (p.x-spot.x)**2+(p.z-spot.z)**2<38**2);
+    }
+    // Only the main wave has a quota for leaving the core assault.
     function retain(keep) {
         active.fill(0);
         let n=0;
         for (const e of actors) {
-            if (!e.roamer || e.hp<=0 || !keep(e)) {
+            if (e.lane || e.hp<=0 || !keep(e)) {
                 e.hp=0;
                 continue;
             }
-            if (e.target) active[e.target.id]++;
             actors[n++]=e;
         }
         actors.length=n;
     }
     function repopulate(groups) {
         const budget=groups.reduce((n,g)=>n+g.count,0);
-        retain(e=>budget && (e.target || v.players.some(p=>
-            (Math.abs(p.y-e.y)<2 && (p.x-e.x)**2+(p.z-e.z)**2<38**2) || watched(p,e))));
-        // Retained actors count against the new population budget.
-        for (const group of groups) {
+        retain(e=>budget && (e.target || e.roamer && nearbyPatrol(e)));
+        // Retained actors count against the new population budget. Give
+        // surveyed patrols a place before optional incident-site packs.
+        const order=actors.length ? groups.toSorted((a,b)=>Number(!!b.patrol)-Number(!!a.patrol)) : groups;
+        for (const group of order) {
             const {x,y=0,z}=group, count=Math.min(group.count,budget-actors.length);
-            if (count<2) break;
+            if (count<1) break;
             if (actors.some(e=>Math.abs(e.y-y)<2 && (e.x-x)**2+(e.z-z)**2<12**2)) continue;
             const pack={x,y,z,alert:0,patrol:!!group.patrol};
-            if (v.wave>1 && v.players.some(p=>watched(p,pack))) continue;
+            if (nearbyPatrol(pack)) continue;
             const spots=[], radius=Math.min(3.8,1+.39*count);
             // The site is a neighbourhood, not a formation. Reject overlap,
             // hidden rooms across a wall, ledges and occupied pickup space.
@@ -247,16 +264,13 @@ function createHorde(s) {
                 const sx=x+Math.sin(a)*r,sz=z+Math.cos(a)*r;
                 const spot={x:sx,y:y+.03,z:sz,yaw:0,grounded:true};
                 if (spots.some(q=>(sx-q.x)**2+(sz-q.z)**2<1.1**2) ||
-                    v.players.some(p=>Math.abs(p.y-y)<2 && (sx-p.x)**2+(sz-p.z)**2<20**2) ||
                     v.items.some(q=>Math.abs(q.y-y)<2 && (sx-q.x)**2+(sz-q.z)**2<1.5**2)) continue;
                 s.motion.step(spot,1/60,0,0,false,false);
                 if (!spot.grounded || Math.abs(spot.y-y)>.04 || Math.hypot(spot.x-sx,spot.z-sz)>.01 ||
                     !s.clear(pack,spot) || s.trace(sx,spot.y+.05,sz,0,1,0,1.8)<1.8 ||
                     Math.abs(s.trace(sx,spot.y+1.8,sz,0,-1,0,2)-1.8)>.05) continue;
-                if (v.wave>1 && v.players.some(p=>watched(p,spot))) continue;
                 spots.push(spot);
             }
-            if (spots.length<2) continue;
             for (const q of spots) {
                 const e=spawn(null,0,0,pack);
                 e.x=q.x; e.y=q.y; e.z=q.z;
@@ -303,7 +317,17 @@ function createHorde(s) {
         }
     }
 
-    function damage(e, amount, p, head=false, direct=false) {
+    // Allow a burst of damage to count immediately. Replenish only the
+    // allowance with time, never the actual meter (especially in surge).
+    const budgets = new WeakMap();
+    function credit(p,damage) {
+        const last=budgets.get(p);
+        const available=last ? Math.min(900,last.left+(v.time-last.time)*120) : 900;
+        const gain=Math.min(damage,available);
+        p.charge=Math.min(ULT_COST,p.charge+gain);
+        budgets.set(p,{time:v.time,left:available-gain});
+    }
+    function damage(e, amount, p, head=false, direct=false, source='') {
         if (e.hp <= 0 || amount <= 0) return false;
         if (e.kind===7 && direct && p && !head && e.hp>v.infectedHp[7]*.55) {
             const x=p.x-e.x,z=p.z-e.z;
@@ -312,6 +336,7 @@ function createHorde(s) {
         }
         const before=e.hp;
         e.hp = Math.max(0, e.hp-amount);
+        if (p?.hp>0 && p.charge<ULT_COST && source!=='ult') credit(p,before-e.hp);
         if (e.kind===7 && before>v.infectedHp[7]*.55 && e.hp<=v.infectedHp[7]*.55)
             s.emit({type:'crash',kind:7,x:e.x-.4*Math.sin(e.yaw),y:e.y+e.scale,z:e.z-.4*Math.cos(e.yaw)});
         e.hit = .18;
@@ -325,12 +350,13 @@ function createHorde(s) {
             return false;
         }
         if (e.roamer) v.roamKills++;
+        if (e.pursuer) v.pursuitKills++;
         e.head = head;
         if (e.climbing && e.climbing.slot >= 0) {
             const pile = e.climbing.pile;
             if (pile.epoch === e.climbing.epoch) {
                 pile.slots &= ~(1<<e.climbing.slot);
-                if (++pile.losses >= 2) topple(pile,p);
+                if (++pile.losses >= 2) topple(pile,p,source);
             }
         }
         s.kill(p, e, head);
@@ -349,10 +375,11 @@ function createHorde(s) {
     // Bodies wedged against either side of the isolation fence support a
     // shortcut over it. Loss of two supports releases the whole pile.
     const piles = [{side:-1},{side:1}];
-    function topple(pile,player) {
+    function topple(pile,player,source) {
         s.emit({type:'crash',kind:0,x:pile.side*7,y:1,z:-92});
         pile.epoch++;
         pile.cause=player;
+        pile.source=source;
         pile.slots = pile.losses = 0;
         pile.closed = time + 2.5;
     }
@@ -384,7 +411,7 @@ function createHorde(s) {
         if (p.epoch !== c.epoch && c.stage < 2) {
             if (c.stage !== -1) {
                 c.stage=-1; e.hit=.18; e.vy=0;
-                if (p.cause && e.y>1 && damage(e,24*e.y,p.cause)) return;
+                if (p.cause && e.y>1 && damage(e,24*e.y,p.cause,false,false,p.source)) return;
             }
             e.action=7+Math.min(.99,-e.vy/11);
             e.vy -= dt*18;
@@ -442,29 +469,30 @@ function createHorde(s) {
         let range2 = (attacker ? 22 : e.roamer ? 24 : e.kind ? 16 : 10)**2, found;
         for (const p of v.players) {
             if (attacker && p!==attacker) continue;
-            if (p.hp <= 0 || active[p.id] >= (e.kind ? 8 : 5)) continue;
+            if (p.hp <= 0 || e.lane && active[p.id] >= (e.kind ? 8 : 5)) continue;
             const d = (p.x-e.x)**2 + (p.z-e.z)**2;
             if (d>=range2) continue;
             // Keep pressure on the objective. Runners already pounding it
             // react to contact and gunfire, while flankers hunt defenders.
             if (e.siege && !attacker && d>2.6**2 && !e.wing && e.kind!==2 && e.kind!==4 &&
-                !(d<8**2 && v.events?.some(a=>a.type==='shot' && a.pid===p.id && !a.drone))) continue;
+                !(d<8**2 && loud(p))) continue;
             if (e.roamer && frame>=e.roamer.alert) {
                 const ahead=(e.x-p.x)*Math.sin(e.yaw)+(e.z-p.z)*Math.cos(e.yaw);
                 // The host retains events for .32 s, longer than a scan cycle.
-                // Only an actual discharge carries past ordinary sight range.
-                if (d>(p.run ? 16 : ahead>0 ? 12 : 7)**2 &&
-                    !v.events.some(a=>a.type==='shot' && a.pid===p.id && !a.drone)) continue;
+                if (d>(p.run ? 16 : ahead>0 ? 12 : 7)**2 && !loud(p)) continue;
             }
-            if ((Math.abs(p.y-e.y)<=1.6 && s.clear(e,p)) || canSeeOver(e,p)) {range2=d; found=p;}
+            if (p.y>=e.y-1.6 && s.clear(e,p) || canSeeOver(e,p)) {range2=d; found=p;}
         }
         if (!found) return;
         if (e.roamer) e.roamer.alert=Math.max(e.roamer.alert,frame+120);
-        active[found.id]++;
+        if (e.lane) active[found.id]++;
         e.target = found;
         e.wind=e.attack=0;
-        e.chase = (e.siege ? 3 : 6) + s.rand()*3;
         e.trail = [e.x,e.y,e.z];
+    }
+    function loud(p) {
+        return v.events?.some(a=>a.pid===p.id && !a.drone &&
+            (a.type==='shot' || (a.type==='melee' && a.gun===SAW)));
     }
 
     // Short walks interspersed with pauses. Keep idle bodies on their own
@@ -564,8 +592,9 @@ function createHorde(s) {
         }
     }
     function rememberStep(e) {
+        if (e.roamer) return;
         const t=e.trail,i=t.length-3;
-        if ((e.x-t[i])**2+(e.y-t[i+1])**2+(e.z-t[i+2])**2>(e.roamer || e.special ? .04 : .36))
+        if ((e.x-t[i])**2+(e.y-t[i+1])**2+(e.z-t[i+2])**2>(e.special ? .04 : .36))
             t.push(e.x,e.y,e.z);
     }
     function perform(e,dt,factor) {
@@ -664,13 +693,20 @@ function createHorde(s) {
             const foot=s.trace(x+a*ux,y+.25,z+a*uz,0,-1,0,.5);
             if (Math.abs(foot-.25)>.12) return false;
         }
+        mount(e,e,{x,y,z},top);
+        return true;
+    }
+
+    function mount(e,base,{x,y,z},top) {
         // Keep one reverse traversal per ledge. Generic ground breadcrumbs
         // can skip corners to avoid players, which would cut through a wall.
-        const mark=e.trail.push(e.x,e.y,e.z,x,y,z);
-        e.crossing={sx:e.x,sy:e.y,sz:e.z,x,y,z,top,mark,previous:e.crossing};
-        startMantle(e,e.x,e.y,e.z,x,y,z,top);
+        e.nav=null;
+        if (!e.roamer) {
+            const mark=e.trail.push(base.x,base.y,base.z,x,y,z);
+            e.crossing={sx:base.x,sy:base.y,sz:base.z,x,y,z,top,mark,previous:e.crossing};
+        }
+        startMantle(e,base.x,base.y,base.z,x,y,z,top);
         s.emit({type:'threat',kind:5,x:e.x,y:e.y,z:e.z});
-        return true;
     }
 
     function startMantle(e,sx,sy,sz,x,y,z,top) {
@@ -700,7 +736,6 @@ function createHorde(s) {
             e.yaw=Math.atan2(m.sx-m.x,m.sz-m.z);
         }
         m.t+=dt;
-        e.chase-=dt;
         if (m.t<m.rise) {
             e.y=m.sy+(m.top-m.sy)*m.t/m.rise;
             e.action=1+((e.y-m.sy)/1.25)%1;
@@ -717,17 +752,46 @@ function createHorde(s) {
         }
     }
 
-    // A chase takes the same solid-world path as the FPS capsule. Retrace
-    // breadcrumbs if the target flees or breaks sight, then rejoin the stream.
+    function disengage(e) {
+        if(e.lane)active[e.target.id]--;
+        e.nav=e.lip=null;
+        e.target=null; e.wind=0;
+        e.attack=0;
+        if(!e.dropping)e.vy=0;
+    }
+    // Visibility gates first contact and damage. Once acquired, follow the
+    // player until downed, including around corners and between decks.
     function chase(e,dt,pace) {
         const p=e.target, trail=e.trail, j=trail.length-3;
-        e.chase -= dt;
-        if (p && (p.hp <= 0 || e.chase<=0 || e.siege && (e.x-CORE.x)**2+(e.z-CORE.z)**2>14**2 ||
-            ((frame+e.id)%12===0 && (Math.abs(p.y-e.y)>1.6 || !s.clear(e,p)) && !canSeeOver(e,p)))) {
-            active[p.id]--; e.target=null; e.wind=0;
-            e.attack=0; e.vy=0;
+        if (p && p.hp<=0) disengage(e);
+        if(e.target && !e.lane && !e.lip && e.grounded && e.y-p.y>1.6 &&
+            (!e.nav || frame>=e.nav.check) && !e.nav?.path && !e.nav?.climb)
+            e.lip=pursuitDrop(s,e,p);
+        if (e.lip) {
+            // Only a validated one-way jump needs a fixed take-off point.
+            const dx=e.lip.x-e.x,dz=e.lip.z-e.z;
+            if (dx*dx+dz*dz>.35**2) {
+                e.yaw=Math.atan2(-dx,-dz);
+                s.motion.step(e,dt,pace/9.75,0,true,false);
+                rememberStep(e);
+            } else {
+                e.yaw=e.lip.leap;
+                e.nav=e.lip=null;
+                e.dropping=true;
+                e.avoidX=e.avoidZ=0;
+                stepDrop(s,e,dt,true);
+            }
+            return;
         }
         if (!e.target) {
+            if (e.roamer) {
+                // A street patrol has no lane to rejoin. Start a new patrol
+                // here without dragging the other members of the pack along.
+                e.roamer={x:e.x,y:e.y,z:e.z,alert:0};
+                e.trail=null;
+                e.walkUntil=0;
+                return;
+            }
             if (e.crossing?.mark===trail.length) return reverseMantle(e,dt);
             // A defender can stand on a return point. In the hall, allow
             // a short step around them, but never skip a change in height.
@@ -736,7 +800,7 @@ function createHorde(s) {
                 trail.length=j;
                 if (!j) {
                     e.trail=null;
-                    if (e.roamer) e.grounded=true;
+                    if (e.pursuer) e.hp=0; // Withdraw without a kill or bounty.
                     if (e.siege) e.pursueAt=frame+150;
                 }
             }
@@ -744,32 +808,37 @@ function createHorde(s) {
         }
         const dx=p.x-e.x, dz=p.z-e.z, d=Math.sqrt(dx*dx+dz*dz);
         e.yaw = Math.atan2(-dx,-dz);
-        if ((frame+e.id)%6===0 && !e.wind && e.attack<=0 && tryMantle(e,p,dx,dz,d)) return;
+        if ((!e.nav || e.nav.direct && !e.nav.climb) && (frame+e.id)%6===0 &&
+            !e.wind && e.attack<=0 && tryMantle(e,p,dx,dz,d)) return;
         if (e.kind && ready(e,p,d)) return;
         const reach=e.kind===3 ? 2.1 : 1.1+(e.id%7)*.09;
         let speed=0;
         if (e.wind>0) {
             e.wind -= dt;
             if (e.wind<=0 && d<reach+.42 && Math.abs(p.y-e.y)<1.75 && s.clear(e,p)) {
-                // A street pack has no gate to rush. Stay in contact while
-                // landing blows, still breaking off when sight is lost.
-                if (e.roamer) e.chase=Math.max(e.chase,3);
                 s.hurt(p,e.kind===6 ? Math.ceil(e.strike*.4) : e.strike,e);
             }
-        } else if (d < reach) {
+        } else if (d < reach && Math.abs(p.y-e.y)<1.75 && s.clear(e,p)) {
             if (e.delay<=0) {
                 e.attack=.5; e.wind=.25; e.delay=1.62 + s.rand()*.55;
             }
-        } else if (e.attack<=0) speed = Math.min(9.6,pace);
-        if (speed || !e.grounded) {
-            const sweep = speed && d<4 ? e.side * 2 : 0;
-            const cos=Math.cos(e.yaw+sweep),sin=Math.sin(e.yaw+sweep);
-            e.vx=-sin*speed; e.vz=-cos*speed;
-            s.motion.step(e,dt,Math.cos(sweep)*speed/9.75,-Math.sin(sweep)*speed/9.75,true,false);
-            if (e.roamer && (!e.grounded || (e.x-e.roamer.x)**2+(e.z-e.roamer.z)**2>28**2)) {
-                e.chase=0;
+        } else if (e.attack<=0) {
+            const waypoint=grid.steer(e,p,frame,canSeeOver);
+            if (!waypoint) {
+                e.vx=e.vz=0;
                 return;
             }
+            if (waypoint.landing && Math.hypot(e.x-waypoint.x,e.y-waypoint.y,e.z-waypoint.z)<.2)
+                return mount(e,waypoint,waypoint.landing,waypoint.top);
+            e.yaw=Math.atan2(e.x-waypoint.x,e.z-waypoint.z);
+            speed=Math.min(9.6,pace);
+        }
+        if (speed || !e.grounded) {
+            const sweep = speed && d<4 && e.nav?.direct && !e.nav.climb ? e.side * 2 : 0;
+            const cos=Math.cos(e.yaw+sweep),sin=Math.sin(e.yaw+sweep);
+            e.vx=-sin*speed; e.vz=-cos*speed;
+            if (s.motion.step(e,dt,Math.cos(sweep)*speed/9.75,-Math.sin(sweep)*speed/9.75,true,false,false))
+                return damage(e,e.hp,null);
             rememberStep(e);
         }
     }
@@ -898,28 +967,80 @@ function createHorde(s) {
         s.motion.step(e,dt,0,0,false,false);
     }
 
+    function crawl(e,q,t){
+        // A quarter turn through the side passage. Face the tangent to
+        // the curve so hands lead the shoulders around the jamb.
+        const turn=Math.min(1,t/.43), side=q.side*1.32*(1-turn)**2;
+        const clear=q.sill ? .37 : .52;
+        let back;
+        if(t<.43){
+            back=1.95-.65*turn*turn;
+            e.yaw=q.yaw-q.side*Math.atan2(1.32*(1-turn),.65*turn);
+        }else{
+            e.yaw=q.yaw;
+            const rise=(t-.65)/.35;
+            if(t<.65)back=1.30+(clear-1.30)*(t-.43)/.22;
+            else if(q.sill){
+                // Drop after the hips are past the sill. Gravity is
+                // independent of run speed. Land with the knees bent.
+                back=clear*(1-rise);
+                e.y=q.y+Math.max(0,q.sill-9.75*(rise*.51)**2);
+            }else back=clear*(1-rise*rise);
+        }
+        e.x=q.x-q.nx*back+q.nz*side;
+        e.z=q.z-q.nz*back-q.nx*side;
+        e.action=t<1 ? 4+t : 0;
+    }
+
     function advance(e,dt) {
         e.action=0;
         e.hit=Math.max(0,e.hit-dt);
         e.attack=Math.max(0,e.attack-dt);
         e.delay-=dt;
+        if(e.exit){
+            const q=e.exit;
+            e.action=4;
+            if(q.wait>0){q.wait-=dt;return;}
+            const rate=q.phase<.65 ? e.pace/6.4 : q.sill ? .35/.51 : e.pace/5.4;
+            const t=q.phase=Math.min(1,q.phase+dt*rate);
+            crawl(e,q,t);
+            if(t===1)e.exit=null;
+            return;
+        }
         const factor=s.economy.block(e,dt);
         if (e.hp<=0) return;
+        if(e.dropping){
+            if(stepDrop(s,e,dt,false)){e.hp=0;return;}
+            e.action=2+Math.min(.99,Math.max(0,(6.6-e.vy)/22));
+            if(e.grounded){
+                // A one-way drop must not become a reverse climb into thin air.
+                e.dropping=false;
+                e.crossing=null;
+                e.trail=[e.x,e.y,e.z];
+            }
+            return;
+        }
         if (e.trail || e.climbing || e.stun>0) {
             e.x-=e.avoidX; e.z-=e.avoidZ;
         }
         if (e.mantle) {
-            if(e.repel>0) e.chase=0;
             tickMantle(e,dt);
             return;
         }
         if (e.special && (e.stun>0 || e.repel>0)) {
             e.special=null;
-            if (!e.grounded) e.chase=0;
         }
         if (e.repel>0) {
             e.repel -= dt;
-            if (e.trail) {e.chase=0; chase(e,dt,9);}
+            if (e.target) {
+                e.nav=e.lip=null;
+                e.wind=e.attack=0;
+                e.vx=Math.sin(e.yaw)*8;
+                e.vz=Math.cos(e.yaw)*8;
+                s.motion.step(e,dt,-8/9.75,0,true,false);
+                rememberStep(e);
+            }
+            else if (e.trail) chase(e,dt,9);
             else if (e.siege) {
                 e.wind=e.attack=0;
                 e.vx=e.vz=0;
@@ -934,7 +1055,7 @@ function createHorde(s) {
             e.action=7+Math.max(0,Math.min(.999,1-e.stun));
             return;
         }
-        if (e.repel>0) return;
+        if (e.repel>0 || e.hp<=0) return;
         if (e.recover>0) {
             e.action=(e.kind===1?3:6)+Math.min(.999,e.recover/.24);
             e.recover-=dt;
@@ -1017,17 +1138,18 @@ function createHorde(s) {
     }
 
     function stepActors(dt) {
+        grid.tick();
         pools();
         separate();
         for (const e of actors) if (e.hp>0) {
             advance(e,dt);
-            if (v.players.length && !e.mantle && e.hp>0) avoidPlayers(e,dt);
+            if (v.players.length && !e.mantle && !e.exit && !e.dropping && e.hp>0) avoidPlayers(e,dt);
         }
         let count=0;
         for (const e of actors) {
             if (e.hp>0) actors[count++]=e;
             else {
-                if (e.target) active[e.target.id]--;
+                if (e.target && e.lane) active[e.target.id]--;
                 if (e.lane) e.lane.count--;
             }
         }
@@ -1048,5 +1170,5 @@ function createHorde(s) {
         }
         index();
     }
-    return {begin,tick,burst,near,damage,repopulate,tickRoam};
+    return {begin,tick,burst,near,damage,repopulate,tickRoam,pursue,climbBase:grid.climbBase};
 }

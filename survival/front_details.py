@@ -12,6 +12,11 @@ from boulevard import Mesh
 from export_world import IDENTITY, point
 from ruined_blocks import cable
 from street_detritus import attach, PAPER, CLAY
+from ruined_entry import broken_opening
+from low_exits import low_opening
+from high_exits import high_opening
+from wall_openings import OPENINGS
+from exit_interiors import interior
 
 
 INK, IRON, ZINC, RUST = '#242728', '#524f47', '#bcb49e', '#9a5136'
@@ -358,7 +363,7 @@ def concourse(world):
     return paved
 
 
-Run = namedtuple('Run', 'wall m start end brick_repair')
+Run = namedtuple('Run', 'wall m start end brick_repair depth highrise')
 
 
 def exposed_runs(world):
@@ -372,10 +377,9 @@ def exposed_runs(world):
         bottom = round(m[10] - h/2, 3)
         if h < 2.95 or bottom > 18 or abs(m[4]-1) > .0001:
             continue
-        # gpu-scene.js assigns a window atlas to these buildings at upload.
-        # Never put brick repairs, cabinets or vents across existing glazing.
-        if wall.get('finish') or (h > 10 and min(w,d) > 6):
-            continue
+        # The window atlas already dresses these towers. Only their ground
+        # floor gets broken storefronts, never cabinets over upper windows.
+        highrise = wall.get('finish') or (h > 10 and min(w,d) > 6)
         # wallFinish shades the mill's exposed running bond and the cold
         # store's insulated sheets directly from the building origin.
         px,py,pz = m[9:]
@@ -406,6 +410,8 @@ def exposed_runs(world):
             # Intersect each deck with the wall and remove occupied intervals.
             # In particular, a fitting never bridges a gap between walls.
             for y, decks in sorted(floors.items()):
+                if highrise and y!=0:
+                    continue
                 frame = [c,0,-s,0,1,0,s,0,c,x,y,z]
                 taken = sorted((a,b) for a,b,lo,hi in obstacles if hi > y+.28 and lo < y+2.94)
                 lengths = []
@@ -423,8 +429,14 @@ def exposed_runs(world):
                         if stop-start >= 3.3:
                             mid = (start+stop)/2
                             if y != -6 or paved(x+c*mid-s*.85,z+s*mid+c*.85):
-                                yield Run(wall['id'], frame, start, stop, brick_repair)
+                                yield Run(wall['id'], frame, start, stop, brick_repair, depth, highrise)
                         start = max(start,right)
+
+
+def skirting(mesh,m,a,b):
+    for color,low,high in ((IRON,(0,.038),(.186,.056)),('#918a7e',(.186,.056),(.213,0))):
+        mesh.face(color, *(tuple(point(m,x,*p)) for x,p in
+                           ((a,low),(a,high),(b,high),(b,low))))
 
 
 def courses(mesh, run, paint, rng):
@@ -434,9 +446,8 @@ def courses(mesh, run, paint, rng):
         mesh.face(color, *(tuple(point(m,x,*p)) for x,p in
                            ((l,low),(l,high),(r,high),(r,low))))
 
-    strip(IRON,(.0,.038),(.186,.056))
-    strip('#918a7e',(.186,.056),(.213,0))
     if b-a < 5.8:
+        skirting(mesh,m,a,b)
         # A small duct grille above a lintel or between two close doorways.
         x = rng.uniform(a+1.25,b-1.25)
         strip(INK,(1.86,.016),(2.46,.016),x-1.16,x+1.16)
@@ -448,6 +459,32 @@ def courses(mesh, run, paint, rng):
         strip(IRON,(2.732,0),(2.732,depth))
         strip(paint,(2.732,depth),(2.858,depth))
         strip(ZINC,(2.858,depth),(2.902,0))
+
+
+def ground_bay(mesh,run,u,paint,hole):
+    """Replace the tower's ground-floor glazing behind a damaged shop bay."""
+    left,right = max(run.start,u-2.66),min(run.end,u+2.66)
+    def band(color,a,b,y,h,front,back):
+        # Street face, upper edge and two jambs.
+        def face(c,*vertices):
+            mesh.face(c,*(tuple(point(run.m,*v)) for v in vertices))
+        face(color,(a,y,front),(a,y+h,front),(b,y+h,front),(b,y,front))
+        face(color,(a,y+h,back),(a,y+h,front),(b,y+h,front),(b,y+h,back))
+        for x,z,w in ((a,back,front),(b,front,back)):
+            face(IRON,(x,y,z),(x,y+h,z),(x,y+h,w),(x,y,w))
+    l,b,r,t = hole
+    band('#817e73',left,u+l,0,3.55,.012,0)
+    band('#817e73',u+r,right,0,3.55,.012,0)
+    band('#817e73',u+l,u+r,t,3.55-t,.012,0)
+    if b:
+        band('#817e73',u+l,u+r,0,b,.012,0)
+    band('#514e49',left,right,3.29,.25,.068,.012)
+    band('#a39984',left,right,3.50,.11,.285,.012)
+    band(paint,left,right,3.22,.08,.115,.012)
+    for x in (left,right-.19):
+        band('#afa892',x,x+.19,0,3.29,.118,.012)
+        band(IRON,x-.039,x+.229,0,.32,.15,.012)
+        band('#6d675b',x-.026,x+.216,3.06,.16,.159,.012)
 
 
 def programme(run):
@@ -466,27 +503,98 @@ def programme(run):
     return '#766a58', (board,plant,spall,hose,sealed,casements,casements)
 
 
+# Four damaged doors, four ground-level gaps and four raised openings.
+LANE, SHUTTER, BRICK, FIRE, DRAIN, AWNING, PIPES, CORDON, WINDOW, VENT, DOCK, OFFICE = range(12)
+
+
+def opening_styles(run):
+    area = run.wall.split('/')[0]
+    # The adjoining hotel roof projects into the lower metre of this bay.
+    if run.wall=='HotelCourt/Slab_1895':
+        return (WINDOW,)
+    if run.m[10] < 0:
+        return FIRE, PIPES, VENT, DRAIN, BRICK, SHUTTER
+    if area in ('Hospital','AmbulanceCourt','EmergencyWard'):
+        return CORDON, OFFICE, FIRE, BRICK, VENT
+    if area in ('Shikumen','HotelCourt','LaneMarket','NorthShops'):
+        return LANE, WINDOW, BRICK, AWNING, SHUTTER
+    if area in ('Mall','BreachArcade','ProduceHall','CinemaAnnex','Square'):
+        return AWNING, SHUTTER, BRICK, OFFICE, CORDON, DOCK
+    if area in ('FerryExchange','FishExchange','Terminal','Quay','PortDispatch','Park'):
+        return DRAIN, DOCK, PIPES, FIRE, SHUTTER
+    if area in ('WorksOffices','CityEdge'):
+        return OFFICE, FIRE, VENT, SHUTTER, BRICK
+    return VENT, DOCK, SHUTTER, PIPES, BRICK, FIRE
+
+
 def dress_walls(world):
     runs = list(exposed_runs(world))
     objects, meshes = world['objects'], world['meshes']
     rng = Random(73286)
-    for kind in (plant,hose,casements,spall,sealed,board,valves):
+    for kind in (plant,hose,casements,spall,sealed,board,valves,broken_opening):
         for version in range(4):
             mesh = Mesh()
             panes = kind(mesh,rng,version)
+            if kind==broken_opening:
+                interior(mesh,version)
             meshes[f'Fittings/{kind.__name__}{version}'] = mesh.data
             if panes:
                 for side, pane in enumerate(panes):
                     meshes[f'Pane/Sash{version}/{side}'] = pane
+    for offset, build in ((DRAIN,low_opening),(WINDOW,high_opening)):
+        for index in range(4):
+            mesh = Mesh()
+            build(mesh,index)
+            interior(mesh,offset+index)
+            meshes[f'Fittings/broken_opening{offset+index}'] = mesh.data
 
     trim = defaultdict(Mesh)
     boards = []
+    # Fixed one-way openings share the parent wall's solid collision. A thin
+    # tunnel lining can only feed a pack if there is no corridor behind it.
+    paved = concourse(world)
+    openings = world['entrances'] = []
+    styles = []
+    variants = Random(472)
+    decks = defaultdict(list)
+    for o in objects:
+        if not o['mesh'] and o['shapes'] and o['m'][4]>.9999:
+            w,h,d = o['size']
+            decks[round(o['m'][10]+h/2,3)].append((o['m'],w/2,d/2))
+    def can_open(run, pose):
+        x,y,z = point(pose,0,0,.91)
+        if abs(x)<=110 and -110<=z<=25 or abs(x)>472 or z < -545 or z>110:
+            return False
+        # Keep the trailing legs inside the structure. Only perimeter
+        # basement walls can have an inaccessible void on their far side.
+        if run.depth < 2 and (y!=-6 or paved(x-2.5*pose[2],z-2.5*pose[8])):
+            return False
+        if y==-6 and not paved(x,z):
+            return False
+        # A rotated deck's projection on the facade may extend beyond its
+        # actual rim. Test the exit against the local axes of the floor.
+        if y>0 and not any(abs((x-m[9])*m[0]+(z-m[11])*m[6])<u-.45 and
+                           abs((x-m[9])*m[2]+(z-m[11])*m[8])<v-.45
+                           for m,u,v in decks[y]):
+            return False
+        # Opposite streets can share a building, but their rooms need
+        # separate floors and back walls even on a very narrow block.
+        for p in openings:
+            dx,dz = p['x']-x,p['z']-z
+            if abs(p['y']-y)>=2.5 or dx*dx+dz*dz>=21**2:
+                continue
+            if p['nx']*pose[2]+p['nz']*pose[8]>-.9:
+                return False
+            if -5.6 < dx*pose[2]+dz*pose[8] < 0 and abs(dx*pose[0]+dz*pose[6])<5.4:
+                return False
+        return True
     rng = Random(27341)
     for run in runs:
         m, width = run.m, run.end-run.start
         paint, kinds = programme(run)
         px, y, pz = point(m, (run.start+run.end)/2,0,0)
-        courses(trim[floor(px/104),floor(pz/104)],run,paint,rng)
+        if not run.highrise:
+            courses(trim[floor(px/104),floor(pz/104)],run,paint,rng)
         if width < 5.8:
             continue
         # Keep the fittings irregularly spaced, particularly in long service
@@ -498,14 +606,40 @@ def dress_walls(world):
         if not run.brick_repair:
             kinds = tuple(k for k in kinds if k != spall)
         previous = None
+        trim_start = run.start
         for j in range(count):
             kind = rng.choice([k for k in kinds if k != previous])
             previous = kind
             inset = 2.43 if kind in (hose,valves) else 3.23 if kind==spall else 4.09
             u = run.start+j*spacing+rng.uniform(inset,spacing-inset)
             version = rng.randrange(4)
-            key = f'Fittings/{kind.__name__}{version}'
             pose = m[:9]+point(m,u,0,0)
+            if can_open(run,pose):
+                kind = broken_opening
+                x,y,z = point(pose,0,0,.91)
+                choices = opening_styles(run)
+                nearby = {k for k,p in zip(styles,openings) if abs(p['y']-y)<2 and
+                          (p['x']-x)**2+(p['z']-z)**2<50**2}
+                version = variants.choice([k for k in choices if k not in nearby] or choices)
+                styles.append(version)
+                hole = OPENINGS[version]
+                if run.highrise:
+                    ground_bay(trim[floor(px/104),floor(pz/104)],run,u,paint,hole)
+                elif not hole[1]:
+                    skirting(trim[floor(px/104),floor(pz/104)],m,trim_start,u+hole[0])
+                    trim_start = u+hole[2]
+                entrance = dict(x=x,y=y,z=z,nx=m[2],nz=m[8])
+                if hole[1]:
+                    entrance['sill'] = hole[1]
+                openings.append(entrance)
+                if version in (SHUTTER, FIRE, PIPES, WINDOW, VENT, DOCK, OFFICE):
+                    lamp = m[:9]+point(pose,.32,hole[1]+1.09,-.96)
+                    objects.append(dict(id=f'StreetProps/RoomLamp_{len(objects)}',layer=1,
+                                        m=lamp,mat='glow',mesh='',size=[.57,.038,.11],shapes=[],
+                                        color='#afdcd3' if version in (PIPES,VENT,OFFICE) else '#ffbc76'))
+            elif run.highrise:
+                continue
+            key = f'Fittings/{kind.__name__}{version}'
             objects.append({'id': f'StreetProps/WallBay_{len(objects)}','layer':1,
                             'mesh':key,'m':pose,'mat':'metal','shapes':[]})
             if kind == board:
@@ -516,6 +650,8 @@ def dress_walls(world):
                                     'mesh':f'Pane/Sash{version}/{side}', 'mat':'wreckage',
                                     'm':m[:9]+point(m,u+dx,1.61,.14),
                                     'fragile':'glass','shapes':[]})
+        if not run.highrise:
+            skirting(trim[floor(px/104),floor(pz/104)],m,trim_start,run.end)
 
     for (i,j), mesh in trim.items():
         key = f'Fittings/Courses_{i}_{j}'

@@ -2,6 +2,7 @@
 import base64
 import gzip
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from inside_life import dress_inside
 from subway_sites import subway_sites
 from district_sites import district_sites
 from front_details import dress_walls
+from service_exits import add_service_exits
+from wall_openings import cut_walls
 from panes import split_windows
 from litter import split_litter
 
@@ -35,7 +38,7 @@ def pack(data):
 
 def simulation():
     return '\n'.join([bundle(CPU,'motion.js rush.js voxels.js'),
-        bundle(HERE/'sim','catalog.js wire.js lanes.js trace.js surfaces.js breach.js combat.js horde.js economy.js bots.js session.js')])
+        bundle(HERE/'sim','catalog.js wire.js lanes.js trace.js surfaces.js breach.js combat.js navigation.js horde.js economy.js bots.js pursuit.js respawn.js session.js')])
 
 def scene():
     w = world_data()
@@ -50,11 +53,13 @@ def scene():
     for point in w['outposts']:
         point['lift'] = .014 if point['y'] < 0 else .018 if point['y'] == 0 else .004
     dress_walls(w)
+    add_service_exits(w)
     split_litter(w)
     split_windows(w)
+    cut_walls(w)
     for o in w['objects']:
         if o['mesh'].startswith('Fittings/') and not o['mesh'].startswith('Fittings/Courses'):
-            o['surface']='stone' if o['mesh'].startswith('Fittings/spall') else 'metal'
+            o['surface']='stone' if o['mesh'].startswith(('Fittings/spall','Fittings/broken_opening')) else 'metal'
         if o.get('mat')=='glass' and not o['mesh']:
             # The skyline and some city blocks also have a glass finish.
             # Only remove real panels, never a building's collision shell.
@@ -64,6 +69,13 @@ def scene():
     # Cut panels allocate renderer slots beyond the immutable street records.
     if len(w['objects'])>44000 or len(w['signs'])>256:
         raise ValueError('City outside renderer object limits')
+    streets = [[0, 0, -75], [0, 0, 0]]
+    seeds = [[a['gx'], a['y'], a['gz']] for a in w['outposts']]
+    seeds.extend([a['x'], a['y'], a['z']] for a in w['entrances'])
+    solids = [{'shapes': o['shapes']} for o in w['objects'] if o.get('shapes') and o.get('active', True)]
+    data = json.dumps({'objects': solids, 'streets': streets, 'seeds': seeds}, separators=(',', ':'), allow_nan=False)
+    w['navigation'] = json.loads(subprocess.check_output(
+        ['node', HERE/'bake-grid.cjs'], input=data, encoding='utf-8'))
     return pack(json.dumps(w,ensure_ascii=False,separators=(',',':'),allow_nan=False))
 
 def scripts(sim):
@@ -73,8 +85,8 @@ def scripts(sim):
         'const infectedShader='+json.dumps(read(CPU/'infected.wgsl'))+';',
         bundle(CPU,'scene.js gpu-scene.js gpu-decals.js atmosphere.js infected.js infected-batch.js rush.js indirect.js gpu.js voxels.js dust.js'),
         bundle(HERE/'sim','trace.js breach.js'),
-        bundle(HERE/'render','crowd.js impacts.js ordnance.js scars.js props.js worker.js')])
-    ui = bundle(HERE/'ui','portrait.js menu.js hands.js hud.js sound.js tactical.js panels.js controls.js')
+        bundle(HERE/'render','crowd.js impacts.js ordnance.js scars.js abilities.js props.js worker.js')])
+    ui = bundle(HERE/'ui','portrait.js icons.js menu.js hands.js hud.js sound.js tactical.js panels.js controls.js')
     main = '\n'.join(['"use strict";',sim,ui,bundle(HERE,'link.js client.js')])
     return worker,main
 

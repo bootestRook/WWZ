@@ -50,7 +50,7 @@ test('all twenty partitions pass a shot through a small breach and a standing pl
             if (o.target?.kind!=='wall'||o.mat==='glass') continue;
             const [x,y,z]=o.m.slice(9), across=o.size[0]<o.size[2];
             Object.assign(p,{x:x+(across?2.3:0),y:y-o.size[1]/2+.01,z:z+(across?0:2.3),
-                yaw:across?Math.PI/2:0,pitch:0,grounded:true,vx:0,vy:0,vz:0,ammo:9,
+                yaw:across?Math.PI/2:0,pitch:0,grounded:true,vx:0,vy:0,vz:0,ammo:1,
                 fireHeld:false,fireDelay:0,reload:0,swing:0,bloom:0});
             const ray=[p.x,p.y+1.66,p.z,across?-1:0,0,across?0:-1,3.1];
             assert.equal(s.trace.pick(...ray,true)?.index,id,o.id);

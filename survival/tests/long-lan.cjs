@@ -41,7 +41,7 @@ async function run(opt){
     assert(Number.isInteger(waves)&&waves>0);
     const lanes=game.createLanes();
     const peers=roles.map((role,id)=>({
-        id,role,drive:createPilot(lanes,game.createTrace(game.defenceObjects(game.world.objects)),id,4,game.createWayfinder),seq:0,queue:[],frames:0
+        id,role,drive:createPilot(lanes,game.createTrace(game.defenceObjects(game.world.objects)),id,4,game.createWayfinder,game.GUNS),seq:0,queue:[],frames:0
     }));
     const online=()=>peers.filter(c=>c.ws);
     const wss=new WebSocketServer({host:'127.0.0.1',port:0,path:'/ws',perMessageDeflate:false,maxPayload:2048});
@@ -79,7 +79,7 @@ async function run(opt){
                 c.packet=Buffer.from(data);
                 const {v,actors}=c.frame;
                 assert.equal(v.players.length,4);
-                assert.equal((v.alive+v.roaming)*10,actors.length);
+                assert.equal((v.alive+v.roaming+v.pursuing)*10,actors.length);
                 assert.equal(v.surge,opt.surge);
                 c.frames++;decoded++;received+=data.byteLength;
             }else{

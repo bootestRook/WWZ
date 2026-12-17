@@ -6,7 +6,7 @@ const {gunzipSync}=require('node:zlib');
 const {join}=require('node:path');
 const read=name=>readFileSync(join(__dirname,'../..',name),'utf8');
 const source=['cpu/motion','cpu/rush','survival/sim/trace','survival/sim/catalog',
-    'survival/sim/lanes','survival/sim/horde'].map(file=>read(file+'.js')).join('\n');
+    'survival/sim/lanes','survival/sim/pursuit','survival/sim/navigation','survival/sim/horde'].map(file=>read(file+'.js')).join('\n');
 const {createHorde,createLanes,createTrace,createMotion}=new Function(source+
     '\nreturn {createHorde,createLanes,createTrace,createMotion}')();
 
@@ -40,14 +40,14 @@ function pursuit(objects,kind=0,start=[0,0,-3],end=[0,0,3]){
         assert(Math.hypot(e.x-body.x,e.y-body.y,e.z-body.z)<.02,
             '碰撞体穿入障碍 '+[e.x,e.y,e.z].map(a=>a.toFixed(2)).join(','));
     }
-    function roundTrip(){
+    function roundTrip(climbs=1){
         assert.equal(e.target,p);
-        for(let i=0;i<240 && p.hp===100;i++) step();
+        for(let i=0;i<600 && p.hp===100;i++) step();
         assert.ok(seen.has(1)&&seen.has(2),'应当出现攀爬和翻越动作');
-        assert.equal(events.filter(a=>a.type==='threat'&&a.kind===5).length,1);
+        assert.equal(events.filter(a=>a.type==='threat'&&a.kind===5).length,climbs);
         assert(p.hp<100 && e.grounded,'落地后继续追击并攻击');
         p.hp=0;
-        for(let i=0;i<240 && e.trail;i++) step();
+        for(let i=0;i<600 && e.trail;i++) step();
         assert.equal(e.trail,null);
         assert(Math.hypot(e.x-origin[0],e.y-origin[1],e.z-origin[2])<.03);
     }
@@ -59,12 +59,33 @@ test('追击时翻过矮墙、间隔横杆，失去目标后沿原路回撤',()=
     pursuit([floor,box(0,.49,0,8,.055,.055),box(0,1.09,0,8,.055,.055)]).roundTrip();
 });
 
-test('只有攀行者能爬上高台，超出臂展时不锁定高处目标',()=>{
-    const platform=h=>[floor,box(0,h/2,4,10,h,8)];
-    const run=(h,k)=>pursuit(platform(h),k,[0,0,-3],[0,h,3]);
-    assert.equal(run(2.7,0).e.target,null);
-    run(2.7,5).roundTrip();
-    assert.equal(run(3.5,5).e.target,null);
+test('普通感染者和攀行者都能锁定台边玩家，爬上高台并原路回撤',()=>{
+    for(const kind of [0,5]){
+        const h=9;
+        const {e,p,step,roundTrip}=pursuit([floor,box(0,h/2,4,10,h,8)],kind,[0,0,-4],[0,h,.15]);
+        assert.equal(e.target,p);
+        for(let i=0;i<400 && e.y<h;i++){
+            step();
+            if(e.y>h-1)assert(Math.hypot(e.x-p.x,e.z-p.z)>.66);
+        }
+        assert(e.y>=h);
+        roundTrip();
+    }
+});
+
+test('躲进高台内侧不会被隔板发现，锁定后能借雨棚分段上攀并越过女儿墙',()=>{
+    const objects=[floor,box(0,4,4,10,8,8),box(0,2.35,-1,3,.3,2),
+        box(0,8.25,.1,10,.5,.2)];
+    assert.equal(pursuit(objects,0,[0,0,-5],[0,8,3]).e.target,null);
+    const {p,roundTrip}=pursuit(objects,0,[0,0,-5],[0,0,-3]);
+    Object.assign(p,{y:8,z:3});
+    roundTrip(2);
+});
+
+test('追兵在架空台面正下方时先走到外沿，不能穿过楼板',()=>{
+    const {p,roundTrip}=pursuit([floor,box(0,6.85,3,10,.3,8)],0,[0,0,3],[0,0,1]);
+    Object.assign(p,{y:7,z:3});
+    roundTrip();
 });
 
 test('低顶、侧向障碍和落点悬空都阻止越墙',()=>{
@@ -74,7 +95,9 @@ test('低顶、侧向障碍和落点悬空都阻止越墙',()=>{
         const {e,p,step}=pursuit(objects);
         for(let i=0;i<130;i++) {
             step();
-            assert(!e.mantle && e.z<0 && e.y<.01);
+            assert(!e.mantle && e.y<.01);
+            if (Math.abs(e.z)<.1) assert(Math.abs(e.x)>4.34,'不能从受阻的墙段穿过');
+            if (objects[0]===cliff) assert(e.z<0 && e.grounded);
         }
         assert.equal(p.hp,100);
     }

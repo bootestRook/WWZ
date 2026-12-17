@@ -79,9 +79,73 @@ function createBattleDraw(device,view,lighting){
             spread:.067,inward:.135,twist:.204,stride:2*i}))
     ];
     const spit=[inhale,{pitch:.774,sink:.036,arms:[.54,-.13,.41,-.72],spread:.107}];
+    // One eight-key scramble, followed by a palm push and a tucked step.
+    // The two hands alternate every half-cycle over a .705 m crawl stride.
+    const crawl=Array.from({length:10},(_,step)=>{
+        const lift=sin(PI*step/4)**2;
+        const [pitch,sink,look]=step<8?[1.54+.10*lift,.364-.048*lift,.43]:
+            step===8?[1.33,.351,.37]:[1.09,.31,.26];
+        return {pitch,sink,look,step,twist:.079*cos(PI*step/4)};
+    });
     // Append only the clips each variant can play to its own vertex block.
-    const moves=[[],call,leap,charge,spit,[],call,[]];
-    function articulate(v,frame,{pairs,jacket,head},turn,fall,direction,style,pose){
+    const moves=[crawl,call,leap,charge,spit,[],call,[]];
+    function placeFoot(v,boot,end,ankle,foot){
+        const toe=boot.start*3,heel=toe+3*boot.n/2;
+        const angle=atan2(v[heel+1]-v[toe+1],v[heel+2]-v[toe+2]);
+        const base=[ankle[0],ankle[1]-.085*cos(foot)+.045*sin(foot),ankle[2]-.085*sin(foot)-.045*cos(foot)];
+        bend(v,boot.start,end,ring(v,boot,0),base,angle+foot);
+    }
+    function scramble(v,{pairs,jacket,head,neck},turn,{step,look}){
+        const pivot=ring(v,neck,2);
+        bend(v,head.start,v.length/3,pivot,pivot,look);
+        for(const [s,[leg,boot,arm,palm]] of pairs.entries()){
+            const side=s*2-1,lead=side===turn;
+            const k=(step+(lead?0:4))%8;
+            const u=min(k,8-k)/4,arc=sin(PI*u);
+            // A planted hand stays in world space while the hips travel.
+            // The opposite hand swings forward with the raised knee.
+            const end=s?jacket.start:pairs[1][0].start;
+            // Pull both shoulders in to clear the broken edges, even on
+            // the broadest worker. Relax as the front foot comes through.
+            if(step<9)for(let i=arm.start*3;i<end*3;i+=3)v[i]-=side*.031;
+            const shoulder=ring(v,arm,2);
+            const wrist=[side*.224,.072+(k>4?.106*arc:0),-.763+.3525*u];
+            if(step===8){
+                wrist[1]=lead?.072:.223;wrist[2]=lead?-.625:-.254;
+            }else if(step===9){
+                wrist[1]=lead?.207:.448;wrist[2]=lead?-.51:-.365;
+            }
+            const dy=shoulder[1]-wrist[1],dz=wrist[2]-shoulder[2];
+            const dx=side*.048,r=sqrtLength(.30,dx);
+            const d=hypot(dy,dz),fore=sqrtLength(.257,shoulder[0]+dx-wrist[0]);
+            const angle=atan2(dz,dy)+acos(min(1,(d*d+r*r-fore*fore)/(2*d*r)));
+            const elbow=[shoulder[0]+dx,shoulder[1]-r*cos(angle),shoulder[2]+r*sin(angle)];
+            limb(v,arm,2,10,16,end,elbow,wrist);
+            const knuckle=ring(v,palm,3);
+            const roll=atan2(knuckle[2]-wrist[2],wrist[1]-knuckle[1]);
+            bend(v,palm.start,end,wrist,wrist,roll+1.54);
+
+            const lift=k<4?arc:0;
+            const knee=[side*(.19+.051*lift),.068+.056*lift*lift,.185-.38*u-.106*lift];
+            const ankle=[side*.139,.19+.096*lift,knee[2]+.404];
+            let foot=-1.07;
+            if(step>=8){
+                if(lead){
+                    knee[2]=step===8?.076:-.115;
+                    ankle[2]=knee[2]+.404;
+                }else{
+                    knee[1]=step===8?.223:.414;knee[2]=step===8?-.347:-.405;
+                    ankle[2]=step===8?.063:-.145;
+                    ankle[1]=step===8?.184:.085;
+                    foot=step===8?-.8:0;
+                }
+            }
+            limb(v,leg,1,7,15,boot.start,knee,ankle);
+            placeFoot(v,boot,arm.start,ankle,foot);
+        }
+    }
+    function articulate(v,frame,body,turn,fall,direction,style,pose){
+        const {pairs,jacket,head}=body;
         const ladder=frame===climb||frame===climb+1;
         const tucked=frame===vault,lunge=frame===strike;
         const drop=min(1,1.42*fall*fall),slack=drop*drop;
@@ -95,6 +159,7 @@ function createBattleDraw(device,view,lighting){
         // original simulation anchor as the lead shoulder reaches forwards.
         bend(v,pairs[0][2].start,pairs[1][0].start,hip,hip,tilt,twist);
         bend(v,pairs[1][2].start,v.length/3,hip,hip,tilt,twist);
+        if(pose?.step!==undefined)return scramble(v,body,turn,pose);
         for(let s=0;s<2;s++){
             const [leg,boot,arm]=pairs[s],side=s*2-1,high=ladder&&frame===climb+s;
             const lead=side===turn,shoulder=ring(v,arm,2);
@@ -119,9 +184,7 @@ function createBattleDraw(device,view,lighting){
 
             // Use the same sole anchors at both ends of the lunge. During a
             // climb only the trailing foot lifts. A vault tucks both knees.
-            const root=ring(v,leg,1),sole=ring(v,boot,0);
-            const toe=boot.start*3,heel=toe+3*boot.n/2;
-            const angle=atan2(v[heel+1]-v[toe+1],v[heel+2]-v[toe+2]);
+            const root=ring(v,leg,1);
             const h=pose?.air?(lead?.49:.36):ladder&&!high?.411:tucked?.34+side*.109:.085;
             const z=pose?.air?(lead?.37:.681):ladder?(high?-.028:-.209):tucked?side*.042:lead?-.192:.148;
             const dy=root[1]-h,dz=z-root[2],axis=atan2(dz,dy);
@@ -134,8 +197,7 @@ function createBattleDraw(device,view,lighting){
             const ankle=[side*(.157+(lead?.145:.012)*slack),knee[1]-.435*cos(shin),knee[2]+.435*sin(shin)];
             limb(v,leg,1,7,15,boot.start,knee,ankle);
             const foot=(direction<0?-2.35:1.32)*drop-(pose?.air?1:ladder&&!high?.57:tucked?.68:0);
-            const base=[ankle[0],ankle[1]-.085*cos(foot)+.045*sin(foot),ankle[2]-.085*sin(foot)-.045*cos(foot)];
-            bend(v,boot.start,arm.start,sole,base,angle+foot);
+            placeFoot(v,boot,arm.start,ankle,foot);
         }
     }
     function sqrtLength(length,side){return Math.sqrt(length*length-side*side);}
@@ -460,7 +522,8 @@ function createBattleDraw(device,view,lighting){
     // torso and builds with pellet count, up to one reaction per target.
     const response=[
         [.228,.24,.153],[.143,.29,.091],[.302,.31,.193],
-        [.243,.175,.125],[.285,.236,.176],[.185,.25,.139]
+        [.243,.175,.125],[.285,.236,.176],[.185,.25,.139],
+        [.325,.40,.21],[.136,.16,.105]
     ];
     const impacts=new Map();
     function remember(e){
@@ -507,7 +570,7 @@ function createBattleDraw(device,view,lighting){
         let close=0;
         nextDensity.fill(0);
         // Death notifications precede the shot in the same simulation tick.
-        for(const ev of v.events)if(ev.id>seen&&ev.type==='shot'&&ev.impacts)remember(ev);
+        for(const ev of v.events)if(ev.id>seen&&ev.impacts)remember(ev);
         for(const ev of v.events){
             if(ev.id<=seen)continue;
             seen=ev.id;
@@ -593,6 +656,7 @@ function createBattleDraw(device,view,lighting){
             // The shadow channel holds opacity 0..1, a negative sign for
             // fallen bodies and excess above 1 for the arm-tuck blend.
             let a=idle,b=idle,weight=1-history[h+6],fraction=0,shadow=1+history[h+10];
+            const held=dead?history[h+7]:0;
             if(dead){
                 const struck=impact?.fatal;
                 const back=struck?s*impact.dx+c*impact.dz:(styles[style]===1?1:-1);
@@ -613,6 +677,11 @@ function createBattleDraw(device,view,lighting){
                 const f=4*t,j=f|0;
                 a=j?first+j-1:idle;b=first+min(3,j);fraction=f-j;
                 weight=min(1,t*5);
+                // Collapse directly onto the chest when hit in a low opening.
+                if(!kind&&(held&63)>=special){
+                    a=b=death+3;fraction=0;
+                    weight=min(1,t*t*3);
+                }
                 if(y>.03&&y<4)y=max(0,y-9*age*age);
                 shadow=max(0,min(1,7-age));
                 y-=(1-shadow)*.8*scale;
@@ -638,6 +707,19 @@ function createBattleDraw(device,view,lighting){
                     else{
                         a=special;b=special+1;
                         fraction=t<.65?(t-.3)/.35:.96+.04*cos((t-.65)*PI*14);
+                    }
+                }else if(action===4&&!kind){
+                    if(t<.65){
+                        const phase=16*t/.65,j=phase|0;
+                        a=special+j%8;b=special+(j+1)%8;fraction=phase-j;
+                    }else if(t<.74){
+                        a=special;b=special+8;fraction=(t-.65)/.09;
+                    }else if(t<.83){
+                        a=special+8;b=special+9;fraction=(t-.74)/.09;
+                    }else if(t<.91){
+                        a=special+9;b=land;fraction=(t-.83)/.08;
+                    }else{
+                        a=b=land;weight=min(1,(1-t)/.09);
                     }
                 }else if(action===4){
                     if(t<.28){b=special;fraction=t/.28;}
@@ -666,7 +748,7 @@ function createBattleDraw(device,view,lighting){
                     a=support;b=land;fraction=.09-.09*cos(2*PI*t);
                 }
                 // Ease between contact keys, except the distance-driven run.
-                if(action!==5||t<.25)fraction*=fraction*(3-2*fraction);
+                if(!(action===5&&t>=.25||action===4&&!kind&&t<.65))fraction*=fraction*(3-2*fraction);
             }else if(attack>0){
                 b=strike;fraction=sin(PI*min(1,attack*2));weight=max(weight,fraction);
                 shadow=1+history[h+10]*(1-fraction);
@@ -677,7 +759,7 @@ function createBattleDraw(device,view,lighting){
             // A shot during a leap should start the fall in mid-pounce, with
             // neither a standing frame nor a running stride in between.
             if(!dead)history[h+7]=attack>=1?a|(b<<6)|(Math.round(1023*fraction)<<12):0;
-            const held=dead?history[h+7]:0,planted=dead&&history[h+6]<.5;
+            const planted=dead&&history[h+6]<.5;
             bin[k+8]=count*(held?held&63:planted?idle:cycle);
             bin[k+9]=count*(held?(held>>6)&63:planted?idle:(cycle+1)%runFrames);
             bin[k+10]=count*a;bin[k+11]=count*b;

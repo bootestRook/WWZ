@@ -107,7 +107,7 @@ test('mixed versions fail on entry without reserving a seat or starting a round'
     host.send('create',{name:'甲'});
     const m=await host.next('room');
     assert.equal(m.protocol,protocol);
-    for(const [op,version] of [['create',undefined],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
+    for(const [op,version] of [['create',undefined],['join',0x42535456],['join',0x42535455],['join',0x39535455],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
         const old=await connect(),closed=once(old.ws,'close');
         old.send(op,{name:'乙',code:m.room.code,protocol:version});
         assert.match((await old.next('error')).text,/版本不一致/);
@@ -257,7 +257,7 @@ if (real>=0 || browser>=0) test('release HTML: four distinct corners and identic
     const {room:{code}}=await host.next('room');
     for (const [id,c] of team.entries()) {
         if (id) {
-            c.send('join',{name:'队员'+id,hero:id,role:id,code});
+            c.send('join',{name:'队员'+id,hero:id,role:[0,6,5,4][id],code});
             await c.next('room');
         }
     }
@@ -277,15 +277,24 @@ if (real>=0 || browser>=0) test('release HTML: four distinct corners and identic
     for(let i=0;i<actors.length;i+=10)for(const p of v.players)
         assert(Math.abs(actors[i+2]-p.y)>=2 || Math.hypot(actors[i+1]-p.x,actors[i+3]-p.z)>19.98,'unsafe spawn on the wire');
     for(const peer of opening.slice(1))assert.deepEqual(peer,opening[0]);
+    assert.deepEqual(v.players.map(p=>p.primary),[0,6,7,2]);
     console.log('4P deployment',v.players.map(p=>[p.id,Math.round(p.x),Math.round(p.z)]),'roaming',v.roaming);
     for(const player of team)player.send('input',{seq:1,actions:['ready','fire','buy:3'],pitch:-.04,yaw:0});
+    for(const player of team){
+        const {v:frame}=await player.state(v=>v.players.every(p=>p.seq===1));
+        assert.deepEqual(frame.events.filter(e=>e.type==='melee').map(e=>[e.pid,e.gun]),[[1,6],[2,7]]);
+        assert.deepEqual(frame.events.filter(e=>e.type==='shot').map(e=>e.gun),[0,2]);
+        assert(frame.players[3].ammo===0 && frame.players[3].reload>0);
+    }
     const wave=await Promise.all(team.map(c=>c.state(v=>v.phase==='wave'&&v.sent>0)));
     for (const snapshot of wave) {
         assert.equal(snapshot.v.players.length,4);
         assert(snapshot.v.players.every(p=>p.seq===1));
         assert(!snapshot.v.items.some(item=>item.type==='grid'),'remote purchases must be rejected');
         assert(snapshot.v.alive>0&&snapshot.v.roaming>0);
-        assert.equal(snapshot.actors.length,(snapshot.v.alive+snapshot.v.roaming)*10);
+        assert(snapshot.v.players.every(p=>p.pressure>=12 && p.pressure<=20));
+        assert(snapshot.v.pursuing>0);
+        assert.equal(snapshot.actors.length,(snapshot.v.alive+snapshot.v.roaming+snapshot.v.pursuing)*10);
         assert.deepEqual(snapshot.actors,wave[0].actors);
         assert.deepEqual(snapshot.v,wave[0].v);
     }
@@ -359,11 +368,11 @@ if (browser>=0) test('Chrome hosts, Edge joins via LAN, reload transfers leaders
         assert.deepEqual(a.v.players.map(p=>[p.id,p.role,p.hero]),[[0,0,0],[1,1,1]]);
         checkDeployment(a.deployment);
         assert.deepEqual(a.deployment,b.deployment);
-        await b.page.keyboard.press('f');
+        await b.page.keyboard.press('z');
         await until(()=>!!a.v.players[1].mark,'remote squad ping');
-        const cash=a.v.players[1].cash;
-        await b.page.keyboard.press('b');
-        await b.page.locator('#signal').filter({hasText:'靠近物资站'}).waitFor({state:'visible'});
+        const cash=a.v.players[1].cash, beforeInteract=a.v.players[1].seq;
+        await b.page.keyboard.press('f');
+        await until(()=>a.v.players[1].seq>beforeInteract,'interaction input');
         assert.equal(await b.page.locator('#overlay[data-panel=shop]').isVisible(),false);
         assert.equal(a.v.players[1].cash,cash);
         await Promise.all([a,b].map(c=>c.page.keyboard.press('t')));

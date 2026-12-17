@@ -20,7 +20,7 @@ function load(page){
         return gunzipSync(Buffer.from(html.slice(start,end),'base64')).toString('utf8');
     }
     const sim=unpack('sim'),scene=unpack('scene');
-    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,createTrace,createLanes,createWayfinder,actorData};')(),
+    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,createTrace,createLanes,createWayfinder,actorData,GUNS};')(),
         world:JSON.parse(scene),simHash:hash(sim),sceneHash:hash(scene)};
 }
 
@@ -45,7 +45,7 @@ function run(opt){
     assert(v.phase==='prep'&&v.wave===1&&v.surge===surge);
     assert.equal(v.players.length,4);
     assert(v.players.every((p,i)=>p.id===i&&p.bot===(i!==0)));
-    const pilot=createPilot(game.createLanes(),game.createTrace(game.defenceObjects(game.world.objects)),0,1,game.createWayfinder);
+    const pilot=createPilot(game.createLanes(),game.createTrace(game.defenceObjects(game.world.objects)),0,1,game.createWayfinder,game.GUNS);
     const started=performance.now();
     const elapsed=()=>round((performance.now()-started)/1000);
     function log(record){
@@ -60,7 +60,7 @@ function run(opt){
     let ticks=0,seen=0,maxAlive=0,spawned=0,orders=0,gateLow=v.gate,command;
     const travel=v.players.map(()=>0),shots=v.players.map(()=>0);
     while(v.cleared<waves&&v.phase!=='over'){
-        const {wave,front,quota,xl,time,kills,roamKills,gate}=v;
+        const {wave,front,quota,xl,time,kills,roamKills,pursuitKills,gate}=v;
         assert.equal(v.phase,'prep');
         const before=performance.now(),steps=[],combat=[];
         const crew=v.players.map(p=>({id:p.id,bot:p.bot,role:p.role,kills:p.kills,shots:0,
@@ -86,7 +86,7 @@ function run(opt){
                 if(e.type==='hurt')crew[e.pid].hits++;
                 if(e.type==='note'&&e.text.includes('−'))waveOrders++;
             }
-            assert.equal(v.alive+v.roaming,s.enemies.length);
+            assert.equal(v.alive+v.roaming+v.pursuing,s.enemies.length);
             sent=Math.max(sent,v.sent);
             peak=Math.max(peak,v.alive);
             low=Math.min(low,v.gate);
@@ -120,12 +120,13 @@ function run(opt){
         const botKills=crew.slice(1).reduce((sum,c)=>sum+c.kills,0);
         const systemKills=total-playerKills-botKills;
         const streetKills=v.roamKills-roamKills;
-        const breaches=sent-(total-streetKills)-v.alive;
+        const extraKills=v.pursuitKills-pursuitKills;
+        const breaches=sent-(total-streetKills-extraKills)-v.alive;
         assert(systemKills>=0&&breaches>=0,'inconsistent kill counts');
         orders+=waveOrders;spawned+=sent;
         maxAlive=Math.max(maxAlive,peak);gateLow=Math.min(gateLow,low);
         log({event:'wave',wave,front,xl,quota,sent,peak,cleared:v.cleared,remaining:v.alive,
-            kills:total,streetKills,playerKills,botKills,systemKills,breaches,orders:waveOrders,
+            kills:total,streetKills,extraKills,playerKills,botKills,systemKills,breaches,orders:waveOrders,
             gate:round(v.gate),low:round(low),gateDrop:round(gateDrop),crew,
             seconds:round(v.time-time),prepSeconds:round((steps.length-combat.length)/60),
             combatSeconds:round(combat.length/60),...timing(steps),combat:timing(combat),

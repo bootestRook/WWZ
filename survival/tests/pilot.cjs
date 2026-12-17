@@ -1,6 +1,6 @@
 // Read-only test driver. This method can run in each browser: all input
 // choices use its own view of the world, without consulting the LAN server.
-function createPilot(lanes,trace,id,count,createWayfinder){
+function createPilot(lanes,trace,id,count,createWayfinder,guns){
     let plan=[],wave=0,stage=0,buyAfter=0,hold=0,previous=0,retreat;
     const route=createWayfinder(trace);
     const dist=(a,p)=>Math.hypot(a[0]-p.x,a[2]-p.z);
@@ -45,7 +45,7 @@ function createPilot(lanes,trace,id,count,createWayfinder){
                 const left=p.cash;
                 const room=type=>v.items.filter(o=>o.front===v.front&&o.type===type).length<2;
                 if(p.primary!==4&&left>=160)buy(10);
-                else if((p.stock<(p.gun===4?330:175)||!p.ammo)&&left>=30)buy(0);
+                else if(p.stock<guns[p.gun].stock*.75&&left>=30)buy(0);
                 else if(v.gate<84&&left>=85)buy(2);
                 else if(v.bank<100&&left>=80)buy(11);
                 else if(p.med<1&&left>=65)buy(1);
@@ -68,7 +68,7 @@ function createPilot(lanes,trace,id,count,createWayfinder){
             return cmd;
         }
         if(can){
-            if(p.gun!==5&&!p.ammo&&p.stock<65&&p.cash>=30)buy(0);
+            if(p.gun!==5&&!p.ammo&&p.stock<guns[p.gun].stock*.25&&p.cash>=30)buy(0);
             else if(!p.med&&p.hp<68&&p.cash>=35)buy(1);
             else if(v.gate<65&&v.time-v.coreHit>=5&&p.cash>=115)buy(2);
         }

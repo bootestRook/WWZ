@@ -13,8 +13,8 @@ function unpack(id){
 }
 const world=JSON.parse(unpack('scene'));
 const allSites=[...world.salvage,...world.outposts];
-const {createSession,streetGroups,createMotion,createTrace,encodeState,decodeState}=new Function(unpack('sim')+
-    '\nreturn {createSession,streetGroups,createMotion,createTrace,encodeState,decodeState}')();
+const {createSession,deployTeam,streetGroups,createMotion,createTrace,encodeState,decodeState}=new Function(unpack('sim')+
+    '\nreturn {createSession,deployTeam,streetGroups,createMotion,createTrace,encodeState,decodeState}')();
 const make=seed=>createSession(world,{seed,players:Array.from({length:4},(_,id)=>({id,role:id,hero:id,name:'P'+id}))});
 const key=a=>[a.x,a.y,a.z].join('/');
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
@@ -113,7 +113,7 @@ test('整备阶段的过街通道和两侧行包道有守卫、能搜索，地�
     Object.assign(p,{x:box.x,y:0,z:box.z});
     for(let i=0;i<60;i++)s.economy.tick(1/60,{0:{use:true}});
     assert(s.v.items.includes(box));
-    // Approach the case from the patrol side, using regular movement and E.
+    // Approach the case from the patrol side, using regular movement and F.
     const post=world.outposts.find(a=>key(a)===key(box));
     const dx=post.gx-box.x,dz=post.gz-box.z,r=Math.hypot(dx,dz);
     Object.assign(p,{x:box.x+dx*4/r,y:box.y,z:box.z+dz*4/r,yaw:Math.atan2(dx,dz),grounded:true});
@@ -136,6 +136,31 @@ test('站内地面集结区的保护不影响楼上环廊和码头',()=>{
         assert(loot.some(near),'附近没有同层补给 '+key({x,y,z}));
         assert(s.enemies.some(near),'附近没有同层守卫 '+key({x,y,z}));
     }
+});
+
+test('绝境实图散群有独行者和大群，街道、地面守卫、地下和楼上都有疏密变化',t=>{
+    const areas=new Map(),counts=[];
+    for(let seed=1;seed<=10;seed++){
+        const players=deployTeam([{id:0,role:6,hero:0,name:'近卫'}],true);
+        const s=createSession(world,{players,seed,difficulty:2,surge:true});
+        const groups=Map.groupBy(s.enemies,e=>e.roamer);
+        assert(s.enemies.every(e=>e.hp===144));
+        assert(s.v.roaming>650 && s.v.roaming<1050);
+        for(const [pack,members] of groups){
+            const area=!pack.patrol?'街道':pack.y< -2?'地下':pack.y<2?'地面守卫':'楼上';
+            if(!areas.has(area))areas.set(area,[]);
+            areas.get(area).push(members.length);
+            counts.push(members.length);
+        }
+    }
+    assert.equal(areas.size,4);
+    for(const [area,sizes] of areas){
+        assert(sizes.some(n=>n<=2) && sizes.some(n=>n>=8),area);
+    }
+    const solo=counts.filter(n=>n===1).length,large=counts.filter(n=>n>=8).length;
+    assert(solo>counts.length*.15 && large>counts.length*.03);
+    assert(counts.filter(n=>n===2||n===3).length<counts.length*.60);
+    t.diagnostic(counts.length+' 群，独行 '+solo+'，8 只以上 '+large+'，平均每局 '+counts.reduce((a,b)=>a+b,0)/10+' 只');
 });
 
 test('整备点按种子可复现，每个街区轮换物资，散群分散并避开集结区和玩家',t=>{
@@ -176,7 +201,7 @@ test('整备点按种子可复现，每个街区轮换物资，散群分散并�
             if(a.patrol)assert(world.outposts.some(b=>b.y===a.y&&b.gx===a.x&&b.gz===a.z));
             else assert(world.salvage.some(b=>(b.scene||b.district==='relief') && distance(a,b)<=15));
             const count=s.enemies.filter(e=>e.roamer===a).length;
-            assert(count>=1&&count<=7);
+            assert(count>=1&&count<=12);
         }
         for(const e of s.enemies){
             if(Math.abs(e.y)<2){

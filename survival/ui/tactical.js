@@ -166,7 +166,7 @@ function createTactical(root, world, close) {
     }
     function draw(actors){
         const {phase,wave,left,alive,gate,players,items}=state;
-        const text=phase==='prep'?'整备 '+Math.ceil(left)+' s':'在场 '+(alive+state.roaming);
+        const text=phase==='prep'?'整备 '+Math.ceil(left)+' s':'在场 '+(alive+state.roaming+state.pursuing);
         const hud=['第 '+wave+' 波',FRONTS[front],text];
         hud.forEach((s,i)=>{if(status.children[i].textContent!==s)status.children[i].textContent=s;});
         c.clearRect(0,0,width,height);
@@ -269,7 +269,8 @@ function createTactical(root, world, close) {
             const u=X(q.x),v=Z(q.z),self=q.id===position.id;
             if(!seen(u,v))continue;
             const color=q.hp<=0?colors.hot:self?colors.self:colors.friend;
-            const title=(self?'我':q.name)+(q.hp<=0?(q.down?' · 求援':' · 阵亡'):'')+(sameLevel(q)?'':below?' ↑':' ↓');
+            const life=q.down>0?' · 求援 '+Math.ceil(q.down)+'s':q.respawn>0?' · 复活 '+Math.ceil(q.respawn)+'s':'';
+            const title=(self?'我':q.name)+life+(sameLevel(q)?'':below?' ↑':' ↓');
             label(u,v,title,color,[[0,26],[0,-26],[42,0],[-42,0],[0,51],[0,-51],
                 [49,27],[-49,27],[49,-27],[-49,-27],[67,0],[-67,0],[0,76],[0,-76]]);
         }
