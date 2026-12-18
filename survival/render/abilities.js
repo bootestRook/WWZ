@@ -170,8 +170,9 @@ function createAbilityEffects(emit,stamp,trail,roles){
             spark(end,.085,0xffda7b,.8*k*sin(PI*u));
         }
     }
-    function burst(p,age,k){
-        const {x,y,z}=p,r=6*(1-(1-min(1,age*1.96))**3);
+    function burst(e,age,k){
+        // Repulse is centred a metre above the caster's feet.
+        const {x,z}=e,y=e.y-1,r=e.radius*(1-(1-min(1,age*1.96))**3);
         ring(x,y+.12,z,r,violet,k,age*.63);
         ring(x,y+.73,z,r*.91,0xe3b6ff,.57*k,-age*.53);
         for(let i=0;i<24;i++){
@@ -208,7 +209,6 @@ function createAbilityEffects(emit,stamp,trail,roles){
                     repair(item,age,k,item.type==='core'?2.36:1.44);
             }
         }
-        if(e.role===6)return burst(e,age,k);
         const q=v.players.find(p=>p.id===e.pid);
         if(!q||!visible(q.x,q.y+1,q.z,7,0))return;
         ring(q.x,q.y+.12,q.z,1+age*2,roles[e.role],k,age*.45);
@@ -225,10 +225,10 @@ function createAbilityEffects(emit,stamp,trail,roles){
         const end=[e.x,e.y,e.z];
         beam(a,end,.13,0xff5835,k*k);
         stamp(...end,2.8,0xff5424,.52*k);
-        ring(e.x,e.y+.12,e.z,8*(1-k*k),0xff6942,k,age*.54);
+        ring(e.x,e.y+.12,e.z,e.radius*(1-k*k),0xff6942,k,age*.54);
     }
     function lance(e,age,k,self){
-        const {x,y,z,tx,ty,tz}=e;
+        const {x,y,z,tx,ty,tz,radius}=e;
         const d=hypot(tx-x,ty-y,tz-z);
         if(d<.1)return;
         const point={x,y,z,yaw:Math.atan2(x-tx,z-tz),pitch:Math.asin((ty-y)/d)};
@@ -236,14 +236,14 @@ function createAbilityEffects(emit,stamp,trail,roles){
         const right=[c,0,-s],up=[s*h,cos(point.pitch),c*h];
         const fired=e.pid===self?project(point,-.41,-.54,.46):[x,y,z];
         const end=[tx,ty,tz];
-        beam(fired,end,.39,0xff6225,.96*k,-age*9);
+        beam(fired,end,radius*.156,0xff6225,.96*k,-age*9);
         beam(fired,end,.086,0xffdd65,.93*k);
         // Travel perpendicular to the actual aim vector, even on steep shots.
         const pulse=age*1.53;
         for(let i=0;i<4;i++){
             const f=(pulse+i*.25)%1;
-            const radius=min(2.5,d*.62)*(.46+.54*sin(f*PI));
-            ring(...project(point,0,0,d*f),radius,i%2?0xff812a:0xffd156,
+            const r=min(radius,d*.62)*(.46+.54*sin(f*PI));
+            ring(...project(point,0,0,d*f),r,i%2?0xff812a:0xffd156,
                 k*.87*sin(f*PI),age*.82+i*.073,right,up);
         }
         for(let i=0;i<3;i++){
@@ -251,7 +251,7 @@ function createAbilityEffects(emit,stamp,trail,roles){
             for(let j=1;j<=24;j++){
                 const f=j/24;
                 const a=tau*(i/3+1.6*f-age*.97);
-                const r=min(d*.32,1.38)*(.2+.8*sin(PI*f));
+                const r=min(d*.32,radius*.55)*(.2+.8*sin(PI*f));
                 const p=project(point,r*cos(a),r*sin(a),.63+f*(d-.63));
                 beam(last,p,.113,i===1?0xffb82e:0xff6433,.69*k);
                 if((j+i)%4===0)stamp(...p,.41,amber,.42*k);
@@ -260,7 +260,7 @@ function createAbilityEffects(emit,stamp,trail,roles){
         }
         for(let i=0;i<28;i++){
             const f=(i*.382+age*1.42)%1,a=2.4*i;
-            const r=min(2.56,d*.44)*(.71+.23*sin(79*i)),u=r*cos(a),w=r*sin(a);
+            const r=min(radius,d*.44)*(.71+.23*sin(79*i)),u=r*cos(a),w=r*sin(a);
             trail(project(point,u*.81,w*.81,d*f),project(point,u,w,d*(.05+.95*f)),
                 .049,0xffe870,k*sin(PI*f));
         }
@@ -341,12 +341,15 @@ function createAbilityEffects(emit,stamp,trail,roles){
         for(const f of v.fields)storm(f,t,visible);
         for(let i=casts.length-1;i>=0;i--){
             const e=casts[i],age=t-e.t;
-            const life=e.type==='ult'?(e.hero===1?1.48:1.08):e.type==='blast'?.43:.88;
+            const life=e.type==='ult'?(e.hero===1?1.48:1.08):(e.type==='blast'&&e.role===4 ? .43 : .88);
             if(age>=life){casts.splice(i,1);continue;}
             if(age<0)continue;
             const k=min(1,(1-age/life)*1.65);
             if(e.type==='skill')skill(e,v,age,k,cam,self,visible);
-            else if(e.type==='blast')rocket(e,v,age,k,cam,self);
+            else if(e.type==='blast'){
+                if(e.role===6)burst(e,age,k);
+                else rocket(e,v,age,k,cam,self);
+            }
             else if(e.hero===0)lance(e,age,k,self);
             else if(e.hero===1){
                 for(const q of v.players)if((q.hp||q.down)&&visible(q.x,q.y+1,q.z,4,0))

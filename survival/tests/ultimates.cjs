@@ -236,3 +236,139 @@ test('群星齐射仅选锥内可见目标，由近及远限制 24 个，快照�
     assert.equal(list.filter(e=>e.hp===2000).length,5);
     assert.equal(p.charge,0);
 });
+
+test('强化光矛逐目标增伤，强化齐射扩大目标上限且单体伤害不变',()=>{
+    for (const rank of [1,9]) {
+        const beam=range(0);
+        const line=beam.targets([0,-6,5000],[0,-10,5000]);
+        beam.p.ranks.ult=rank;
+        beam.p.charge=ULT_COST;
+        beam.cast();
+        assert.deepEqual(line.map(e=>e.hp),rank===1 ? [3600,3600] : [2000,2000]);
+        assert.equal(beam.p.charge,0);
+
+        const volley=range(3);
+        const crowd=volley.targets(...Array.from({length:54},(_,i)=>[0,-6-i]));
+        volley.p.ranks.ult=rank;
+        volley.p.charge=ULT_COST;
+        volley.cast();
+        const limit=rank===1 ? 27 : 51;
+        assert.equal(crowd.filter(e=>e.hp===1240).length,limit);
+        assert.equal(volley.wire().events.find(e=>e.type==='ult').hits.length,limit*3);
+    }
+});
+
+test('强化方舟按队员上限救起和治疗，保留更高护盾与原护盾容量',()=>{
+    for (const rank of [1,9]) {
+        const {s,v,p,cast,wire}=range(1,0,3);
+        const [,down,ally]=v.players;
+        p.ranks.ult=rank;
+        down.ranks.health=3;
+        ally.ranks.health=1;
+        s.hurt(down,200);
+        ally.shield=270;
+        ally.shieldMax=300;
+        p.charge=ULT_COST;
+        cast();
+        const shield=rank===1 ? 200 : 360;
+        assert.deepEqual(wire().players.map(q=>[q.hp,q.shield,q.shieldMax,q.down]),
+            [[100,shield,shield,0],[175,shield,shield,0],[125,rank===1 ? 270 : 360,rank===1 ? 300 : 360,0]]);
+    }
+});
+
+test('强化电场按释放时等级持续 10 或 18 秒，结束前每半秒造成一次伤害',()=>{
+    for(const rank of [1,9]) {
+        const {p,targets,cast,v,run}=range(2);
+        const [target]=targets([2,-10,8000]);
+        p.ranks.ult=rank;
+        p.charge=ULT_COST;
+        cast(Math.atan2(-1.66,10));
+        p.ranks.ult=9;
+        const seconds=rank===1 ? 10 : 18;
+        run(seconds*60-1);
+        assert.equal(v.fields.length,1);
+        assert.equal(target.hp,8000-170*seconds*2);
+        run(1);
+        assert.equal(v.fields.length,0);
+        assert.equal(p.charge,0);
+    }
+});
+
+function advanced(hero,branch,count=1){
+    const g=range(hero,0,count);
+    g.p.ranks.ult=9;
+    g.p.ultTree=15<<(branch*4);
+    g.p.charge=ULT_COST;
+    return g;
+}
+test('进阶光矛的射程、宽度与伤害一致，打空保留满充能，命中后按路线返还',()=>{
+    for(const [i,[damage,radius,reach,refund]] of [[4200,2.5,100,8],[3300,4.5,100,0],[3250,3,85,30]].entries()){
+        const {p,targets,cast,wire}=advanced(0,i);
+        const line=targets([0,-10,6000],[2.8,-10,6000],[3.8,-10,6000],[0,-95,6000]);
+        cast(1);
+        assert.equal(p.charge,ULT_COST);
+        cast();
+        const ev=wire().events.find(e=>e.type==='ult');
+        assert.equal(ev.radius,radius);
+        assert.equal(ev.tz,-reach);
+        const hit=6000-damage;
+        assert.deepEqual(line.map(e=>e.hp),[hit,radius>=3?hit:6000,radius>=4?hit:6000,reach>95?hit:6000]);
+        assert.equal(p.charge,ULT_COST*refund/100);
+    }
+});
+test('进阶方舟补充医疗包，压缩全队技能冷却且不低于零，保留原有高护盾',()=>{
+    for(const [i,[shield,med,haste,refund]] of [[540,1,5,0],[420,3,0,12],[410,0,20,10]].entries()){
+        const {s,v,p,cast,wire}=advanced(1,i,3);
+        const [,ally,down]=v.players;
+        p.skill=24;
+        p.med=0;
+        ally.med=2;
+        ally.skill=2;
+        ally.shield=540;
+        ally.shieldMax=540;
+        down.ranks.health=3;
+        s.hurt(down,240);
+        cast();
+        const crew=wire().players;
+        assert.deepEqual(crew.map(q=>q.shield),[shield,540,shield]);
+        assert.deepEqual(crew.map(q=>q.med),[med,Math.min(3,med+2),Math.min(3,med+1)]);
+        assert.deepEqual(crew.map(q=>q.skill),[24-haste-1/60,Math.max(0,2-haste-1/60),0]);
+        assert.equal(down.hp,175);
+        assert.equal(p.charge,ULT_COST*refund/100);
+    }
+});
+test('电场快照固定进阶半径、伤害与震慑，普通目标眩晕，首领仍可行动',()=>{
+    for(const [i,[seconds,radius,damage,stun,refund]] of [[20,13,280,.65,0],[20,18,170,1.15,0],[26,11,200,.65,15]].entries()){
+        const {v,p,targets,cast,run,wire}=advanced(2,i);
+        const [near,far,boss]=targets([2,-10,10000],[15,-10,10000],[3,-10,10000]);
+        near.stun=boss.stun=0;
+        boss.kind=20;
+        cast(Math.atan2(-1.66,10));
+        const [f]=wire().fields;
+        assert(Math.abs(f.end-f.start-seconds)<1e-6);
+        assert.deepEqual([f.radius,f.damage,f.stun],[radius,damage,stun]);
+        // Infected take their own 60 Hz step after the first pulse.
+        assert.deepEqual([near.stun,boss.stun],[stun-1/60,0]);
+        assert.equal(far.hp,radius>15?10000-damage:10000);
+        p.ultTree=0;
+        run(30);
+        assert.equal(near.hp,10000-2*damage);
+        assert.equal(p.charge,ULT_COST*refund/100);
+        assert.equal(v.fields.length,1);
+    }
+});
+test('进阶齐射的目标上限、射程、单体伤害和返还充能分别生效',()=>{
+    for(const [i,[limit,reach,damage,refund]] of [[56,80,1200,0],[85,85,880,0],[57,70,860,30]].entries()){
+        const {p,targets,cast,wire}=advanced(3,i);
+        const crowd=targets(...Array.from({length:limit+1},(_,n)=>[0,-6-n*.6]));
+        cast();
+        assert.equal(wire().events.find(e=>e.type==='ult').hits.length,limit*3);
+        assert.equal(crowd.filter(e=>e.hp===2000-damage).length,limit);
+        assert.equal(crowd.at(-1).hp,2000);
+        assert.equal(p.charge,ULT_COST*refund/100);
+        const edge=advanced(3,i);
+        const pair=edge.targets([0,-reach+1],[0,-reach-1]);
+        edge.cast();
+        assert.deepEqual(pair.map(e=>e.hp),[2000-damage,2000]);
+    }
+});

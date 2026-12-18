@@ -15,7 +15,7 @@ function meleeInput(g,touch){
 }
 
 // The controller owns the room. Only unfinished form fields live here.
-function createMenu(root, send) {
+function createMenu(root, send, armory) {
     const esc = v => String(v ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;')
         .replaceAll('>','&gt;').replaceAll('"','&quot;');
     const digits = n => String(n).padStart(2,'0');
@@ -51,7 +51,7 @@ function createMenu(root, send) {
         <path d="M170 89h49v14h-49zm18-12h16v47h-16zM225 6h55v118h-28l-3-15h15V21h-24v54l-3 29-6 20h-16l7-26 3-32zM235 39h33v14h-33zm0 34h33v14h-33z"/>
         </g></g><path fill="var(--m-accent)" d="M17 88l81-10-27 6zm125-14 127-16-34 8z"/>
         </svg></h1>`;
-    let m, tab='create', draft, preview;
+    let m, tab='create', draft;
     const button = (key,label,cls='',attrs='') =>
         `<button type="button" data-op="${key}" class="${cls}" ${attrs}>${label}</button>`;
     const toggle = (key,value,label,selected,disabled=false) =>
@@ -136,17 +136,19 @@ function createMenu(root, send) {
             <div><h3>${title}</h3>
             <p>${info.desc}</p></div></div>`;
     }
-    function weapon(g) {
+    function weapon(gun) {
+        const g=GUNS[gun];
         const blast=g.blast?.[0];
         const mode=g.melee?meleeInput(g,matchMedia('(pointer:coarse)').matches):g.mag===1?'单发装填':g.auto?'全自动':'半自动';
-        const hit=g.melee?'无需弹药':blast?`爆心 ${blast.power} · 半径 ${blast.radius} 米`:`最多命中 ${g.pierce+1} 个目标`;
+        const hit=g.melee?'无需弹药':AMMO[g.ammoType].name+' · '+(blast?
+            `爆心 ${blast.power} · 半径 ${blast.radius} 米`:`最多命中 ${g.pierce+1} 个目标`);
         const stat=(label,value)=>`<div><dt>${label}</dt><dd>${value}</dd></div>`;
         const stats=g.melee?
             [stat('单次伤害',g.damage[0]),stat('间隔 (秒)',g.interval),stat('距离 (米)',g.range),stat('目标上限',g.targets)]:
             [stat('单发伤害',g.damage[0]+(g.pellets>1?' × '+g.pellets:'')),stat('射速 (发/分)',Math.round(60/g.interval)),
                 stat('弹匣 / 备弹',g.mag+' / '+g.stock),stat(g.mag===1?'装填 (秒)':'换弹 (秒)',g.reload)];
         return `<section class="m-weapon" aria-label="起始武器">
-            <h3>${g.name} ${TIERS[0]}<small>${mode} · ${hit}</small></h3>
+            <h3>${gunName({gun,level:0,tree:0})}<small>${mode} · ${hit}</small></h3>
             <div class="m-model" aria-label="${g.name}模型，拖动旋转" role="img">
                 <span>${icon('orbit')}拖动旋转</span>
             </div>
@@ -173,7 +175,7 @@ function createMenu(root, send) {
                     ${ROLES.map((role,i)=>toggle('role',i,icon(i)+role.name,m.role===i)).join('')}
                 </div>
                 ${detail('skill',m.role)}
-                ${weapon(GUNS[r.weapon])}
+                ${weapon(r.weapon)}
                 <div class="m-launch">
                     ${room?button('ready',self?.ready?'取消准备':'准备',host?'m-ready':'m-go'):''}
                     ${(!room || host)?action('start',waiting?'等待队友':'开始游戏',waiting):''}
@@ -198,8 +200,7 @@ function createMenu(root, send) {
         root.innerHTML=header()+({home,map,hero}[m.screen]())+
             '<div class="m-message" role="status"></div>';
         if(m.screen==='hero'){
-            preview??=createWeaponPreview();
-            preview(root.querySelector('.m-model'),ROLES[m.role].weapon);
+            armory().mount(root.querySelector('.m-model'),ROLES[m.role].weapon);
         }
         root.querySelector('.m-message').textContent=m.busy?'正在连接…':m.error||'';
         if(m.busy) {

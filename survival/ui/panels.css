@@ -49,24 +49,7 @@
     /* The supply manifest keeps its buttons stable while the host updates prices and counts. */
     .p-balance{font:800 1.8em/1 var(--number); color:var(--orange); gap:.28em; border-left:1px solid var(--line); padding-left:.8em}
     .p-balance svg{width:.9em; height:.9em}
-    .p-shop,.p-pause,.p-keys{display:grid; gap:var(--gap); grid-template-columns:1fr 1fr}
-    .p-shop h3{justify-content:space-between; margin-bottom:.75em; font-size:1.12em; color:var(--paper); letter-spacing:.06em}
-    .p-shop h3 small{color:var(--fade); font-size:.78em; letter-spacing:normal}
-    .p-shop h3 span{color:var(--mint); font-family:var(--number); font-size:1.14em}
-    .p-shop button{width:100%; padding:.44em .8em; gap:.85em; background:#28465491; text-align:left;
-        line-height:1.3; min-height:clamp(48px,8.75vh,4.5em); margin-top:3px; white-space:normal}
-    .p-shop button>svg{width:1.76em; height:1.76em; color:var(--mint)}
-    .p-shop strong{font-size:1.07em; font-weight:800; letter-spacing:.045em}
-    .p-shop small{display:block; color:var(--fade); font-size:max(12px,.83em); font-weight:500; margin-top:.16em}
-    .p-shop button>b{display:flex; gap:.3em; flex:none; align-items:center; margin-left:auto; color:var(--orange);
-        font:800 1.36em/1 var(--number)}
-    .p-shop button>b svg{width:.82em; height:.82em}
-    .p-shop button.p-short>b{color:var(--warn)}
-    .p-shop button:enabled:is(:hover,:focus-visible){background:#30535e; box-shadow:inset .26em 0 var(--orange)}
-    .p-shop button:disabled{background:#132832}
-    .p-shop button:disabled>b{color:var(--mint); font:700 .9em "Microsoft YaHei UI",sans-serif}
-    .p-shop button:disabled>svg,.p-shop button:disabled small{opacity:.64}
-
+    .p-pause,.p-keys{display:grid; gap:var(--gap); grid-template-columns:1fr 1fr}
     .p-set>label,.p-set>button{display:grid; width:100%; text-align:left; gap:1em; grid-template-columns:8em 1fr 4em;
         align-items:center; min-height:3.55em; border-bottom:1px solid var(--line)}
     .p-set input{width:100%; margin:0; accent-color:var(--orange); height:1.5em; cursor:pointer; touch-action:none}
@@ -100,7 +83,7 @@
     .p-results>div>b{font:700 1.35em/1.35 var(--number)}
     .p-results>div.p-self{background:#27474c; color:var(--mint); box-shadow:inset 4px 0}
 }
-#overlay[data-panel=shop] section{width:min(95vw,65em)}
+
 #overlay[data-panel=settings] section{width:min(94vw,35em)}
 #overlay[data-panel=settings] .p-x{margin-left:auto}
 #overlay[data-panel=disconnect] section{width:min(94vw,28em)}
@@ -110,8 +93,6 @@
     #overlay{
         --gap:12px; font-size:14px;
         section{padding:14px 16px; max-height:97%}
-        .p-shop button{min-height:3.33em; padding:.32em .55em; gap:.58em}
-        .p-shop small{font-size:12px}
         .p-pause{gap:1.7em}
         .p-keys{gap:0 1em}
         .p-act{padding:.6em .8em}
@@ -123,10 +104,6 @@
         section{padding-block:8px}
         h2{font-size:1.54em}
         .p-set>label,.p-set>button{min-height:2.8em}
-        .p-shop h3{margin:0 0 5px}
-        .p-shop button{min-height:2.65em; margin-top:1px}
-        .p-shop button>svg{width:1.34em; height:1.34em}
-        .p-shop button small{display:none}
         .p-keys div{min-height:2.45em}
         .p-totals{padding:0}
         .p-totals strong{font-size:2em}
@@ -136,7 +113,6 @@
 @media(max-width:760px){
     #overlay{
         h2{font-size:1.55em}
-        .p-shop button>svg{width:1.35em; height:1.35em}
         .p-pause{gap:1em}
         .p-act{min-width:7.6em; gap:.5em}
         .p-keys{gap:0 .7em}
@@ -148,8 +124,7 @@
     #overlay{
         --gap:12px;
         header{gap:.65em; flex-wrap:wrap}
-        .p-shop,.p-pause{grid-template-columns:1fr}
-        .p-shop button{min-height:3.15em; margin-top:2px; padding-block:.26em}
+        .p-pause{grid-template-columns:1fr}
         .p-pause nav{grid-template-columns:repeat(3,1fr)}
         .p-live{grid-column:1/-1; margin:0}
         .p-act{font-size:.94em; min-width:6em; gap:.3em; padding:.75em .64em}
@@ -165,7 +140,7 @@
         .p-set>label{grid-template-columns:6em 1fr 3.3em; gap:.55em}
         .p-reason{font-size:.9em}
         section{overflow:hidden; padding:12px}
-        .p-shop,.p-results,.p-pause,.p-set{flex:1 1 auto; overflow:auto; overscroll-behavior:contain}
+        .p-results,.p-pause,.p-set{flex:1 1 auto; overflow:auto; overscroll-behavior:contain}
     }
     #overlay[data-panel=pause] .p-x{margin-left:auto}
 }

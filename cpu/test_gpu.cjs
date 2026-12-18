@@ -1,5 +1,6 @@
 // Run the shipped single HTML file without a server, network or browser flags.
 // Frame intervals measure arrival on the main thread, not monitor presentation.
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const {pathToFileURL}=require('node:url');
 const assert=require('node:assert/strict');
@@ -17,7 +18,7 @@ async function test(browser){
         const {processInfo}=await stats.send('SystemInfo.getProcessInfo');
         return processInfo.filter(p=>p.type==='renderer').reduce((sum,p)=>sum+p.cpuTime,0);
     }
-    const page=await browser.newPage({viewport,offline:true});
+    const page=await testPage(browser,{viewport,offline:true});
     page.setDefaultTimeout(12000);
     const errors=[],external=[];
     page.on('pageerror',e=>errors.push(e.message));

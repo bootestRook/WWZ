@@ -4,6 +4,7 @@
 const assert=require('node:assert/strict');
 const {resolve}=require('node:path');
 const {pathToFileURL}=require('node:url');
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const channel=process.argv[3]||'msedge';
 const file=process.env.GAME_FILE||resolve(__dirname,'../dist/断潮.html');
@@ -68,6 +69,6 @@ async function profile(page){
 }
 (async()=>{
     const browser=await chromium.launch({channel,headless:true});
-    try{await profile(await browser.newPage({viewport:{width,height},offline:true}));}
+    try{await profile(await testPage(browser,{viewport:{width,height},offline:true}));}
     finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

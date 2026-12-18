@@ -1,13 +1,14 @@
 // Isolate the light solver from the camera and exposure on a local file origin.
 // Hold shadow depths constant and sample RGB just above a simple room floor.
 const fs=require('node:fs'),{pathToFileURL}=require('node:url');
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const assert=require('node:assert/strict');
 const read=name=>fs.readFileSync('cpu/'+name,'utf8');
 (async()=>{
     const browser=await chromium.launch({channel:process.argv[3]||'msedge',headless:true});
     try{
-        const page=await browser.newPage({offline:true});
+        const page=await testPage(browser,{offline:true});
         page.on('console',msg=>console.log(msg.text()));
         await page.goto(pathToFileURL(process.argv[4]||'dist/七号客运站.html').href);
         const code=['gpu.wgsl','gpu-material.wgsl','gpu-resolve.wgsl','indirect.wgsl'].map(read).join('\n');

@@ -4,6 +4,7 @@
 const assert=require('node:assert/strict');
 const {resolve}=require('node:path');
 const {pathToFileURL}=require('node:url');
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const channel=process.argv[3]||'msedge', stress=process.argv.includes('--stress');
 const pageFile=process.env.GAME_FILE||resolve(__dirname,'../dist/断潮.html');
@@ -12,7 +13,7 @@ const height=Math.round(width*9/16);
 async function run(){
     const browser=await chromium.launch({channel,headless:true});
     try{
-        const page=await browser.newPage({viewport:{width,height},offline:true});
+        const page=await testPage(browser,{viewport:{width,height},offline:true});
         const errors=[];
         page.setDefaultTimeout(12000);
         page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});
@@ -23,6 +24,8 @@ async function run(){
         const button=(root,op)=>page.locator(root+' [data-op="'+op+'"]').first().click();
         const action=op=>button('#menu',op);
         const key=k=>page.keyboard.press(k);
+        const tab=key=>page.locator('#overlay nav [data-page="'+key+'"]').click();
+        const upgrade=page.locator('#overlay .s-up');
         const wait=ms=>page.waitForTimeout(ms);
         const until=fn=>page.waitForFunction(fn);
         async function weapons(){
@@ -95,17 +98,18 @@ async function run(){
                     await until(()=>sim.v.players[0].shop);
                     await key('f');
                     const item=i=>page.locator('button[data-buy="'+i+'"]');
-                    await item(offer).waitFor();
+                    await tab('arms');await item(offer).waitFor();
                     assert(!await item(offer===12?13:12).isVisible());
-                    await shot('shop-'+gun);
+                    await shot('shop-'+gun);await tab('upgrade');
                     for(const level of [1,2]){
-                        await item(offer).click();
-                        await page.waitForFunction(([i,l])=>sim.v.players[0].upgrades[i]===l,[gun,level]);
+                        await upgrade.click();
+                        await page.waitForFunction(l=>sim.v.players[0].level===l,level);
                     }
-                    assert(await item(offer).isDisabled());
+                    assert((await upgrade.innerText()).includes('4级'));await tab('arms');
                     await item(6).click();await until(()=>sim.v.players[0].gun===0);
                     await item(offer).click();
-                    await page.waitForFunction(i=>sim.v.players[0].gun===i&&sim.v.players[0].upgrades[i]===2,gun);
+                    await page.waitForFunction(i=>sim.v.players[0].gun===i&&sim.v.players[0].level===0&&
+                        sim.v.items.some(a=>a.type==='weapon'&&a.gun===i&&a.level===2),gun);
                     await key('f');await until(()=>!!document.pointerLockElement);
                 }else{
                     await until(()=>sim.v.players[0].reload>0&&sim.v.players[0].ammo===0);
@@ -115,7 +119,7 @@ async function run(){
                     assert(await page.evaluate(()=>{
                         const p=sim.v.players[0];
                         return attacks.length===1&&attacks[0].type==='shot'&&attacks[0].gun===2&&
-                            p.ammo===1&&!p.reload&&p.stock===GUNS[2].stock-1;
+                            p.ammo===1&&!p.reload&&reserve(p)===GUNS[2].stock-1;
                     }));
                 }
                 console.log(name,await page.evaluate(()=>attacks));
@@ -221,7 +225,12 @@ async function run(){
         });
         await until(()=>sim.v.players[0].shop);
         await key('f');await page.locator('button[data-buy="3"]').click();
-        await until(()=>sim.v.players[0].cash===80);await shot('shop');
+        await until(()=>sim.v.players[0].cash===150-SHOP[3].cost);
+        await page.locator('button[data-buy="0"]').click({clickCount:1});
+        await until(()=>reserve(sim.v.players[0])===GUNS[0].stock+AMMO[0].rounds);
+        await page.locator('button[data-buy="0"]').click();
+        await until(()=>reserve(sim.v.players[0])===GUNS[0].stock+2*AMMO[0].rounds);
+        await wait(180);await shot('shop');
         await key('Escape');await until(()=>!!document.pointerLockElement);
         assert(await page.locator('#overlay').isHidden());
         await key('m');
@@ -303,25 +312,142 @@ async function run(){
         await page.waitForSelector('#overlay[data-panel=over]:visible');
         await shot('end');await button('#overlay','again');
         await deployment();
-        // Exercise the same physical button through purchase, both upgrades
-        // and the disabled state. Restore the starting weapon for stress runs.
+        // Use the actual store and floor selection with simulated pointer lock.
         await page.evaluate(()=>{
-            Object.assign(sim.v.players[0],{x:-1.8,y:.04,z:-75,vx:0,vy:0,vz:0,cash:470});
+            const p=sim.v.players[0];
+            Object.assign(p,{x:-1.8,y:.04,z:-75,vx:0,vy:0,vz:0,cash:2500,yaw:0,pitch:0});
+            testControls.setLook(p);
         });
         await until(()=>sim.v.players[0].shop);
-        await key('f');
-        const scatter=page.locator('button[data-buy="8"]');
-        for(const [name,cash] of [['Ⅰ',385],['Ⅱ',270],['Ⅲ',75]]){
-            await scatter.click();
-            await page.waitForFunction(([name,cash])=>sim.v.players[0].cash===cash&&
-                document.querySelector('[data-h=gun]').textContent==='碎浪 · 散射 '+name,[name,cash]);
-            await shot('scatter'+name);
+        await key('2');await until(()=>sim.v.players[0].slot===1);
+        await key('f');await tab('upgrade');
+        assert.match(await page.locator('.s-goods h3').innerText(),/副武器.*微光/);
+        await upgrade.click();await until(()=>sim.v.players[0].level===1);
+        await page.locator('[data-select="0"]').click();
+        await upgrade.click();await until(()=>sim.v.players[0].otherLevel===1);
+        await tab('arms');await shot('armory');
+        await page.locator('button[data-buy="8"]').click();
+        await until(()=>sim.v.players[0].secondary===2);
+        await tab('upgrade');
+        const node=i=>page.locator('.s-tree [data-node="'+i+'"]');
+        const branch=i=>page.locator('.s-routes [data-branch="'+i+'"]');
+        await page.locator('[data-view=tree]').click();
+        assert.equal(await page.locator('.s-node:enabled').count(),0);
+        await branch(2).click();
+        assert.equal(await page.evaluate(()=>sim.v.players[0].tree),0);
+        await page.locator('[data-view=model]').click();
+        for(let level=1;level<10;level++){
+            await upgrade.click();
+            await page.waitForFunction(n=>sim.v.players[0].level===n,level);
+            if(level===7){await wait(180);await shot('upgrade');}
         }
-        assert(await scatter.isDisabled());
-        assert((await scatter.innerText()).includes('满级'));
-        await page.locator('button[data-buy="6"]').click();
-        await until(()=>sim.v.players[0].gun===0&&sim.v.players[0].cash===0);
-        await key('f');
+        assert.equal(await page.locator('.s-routes button').count(),3);
+        assert.equal(await page.locator('.s-node:enabled').count(),1);
+        await branch(1).click();
+        await wait(160);await shot('branches');
+        assert.equal(await page.evaluate(()=>sim.v.players[0].tree),0);
+        await node(0).click();await until(()=>sim.v.players[0].tree===16);
+        assert(await branch(2).isDisabled());
+        assert(await node(3).isDisabled());
+        await node(2).click();await until(()=>sim.v.players[0].tree===80);
+        assert(await node(3).isDisabled());
+        await page.locator('[data-select="0"]').click();
+        assert((await upgrade.innerText()).includes('3级'));
+        await page.locator('[data-select="1"]').click();
+        await wait(160);await shot('talents');
+        await node(1).click();await until(()=>sim.v.players[0].tree===112);
+        await node(3).click();await until(()=>sim.v.players[0].tree===240);
+        assert.equal(await page.locator('.s-node.lit:disabled').count(),4);
+        assert.equal(await page.evaluate(()=>sim.v.players[0].cash),735);
+        await wait(160);await shot('mastered');
+        await page.locator('[data-view=model]').click();
+        assert.match(await page.locator('.s-stats').innerText(),/24 × 15/);
+        assert.deepEqual(await page.locator('#overlay nav button').allTextContents(),
+            ['补给与布防','武器购买','武器升级','职业技能','角色大招','个人属性']);
+        await page.evaluate(()=>{
+            const p=sim.v.players[0];
+            Object.assign(p,{cash:6000,hp:74,charge:2160});
+        });
+        for(const kind of ['skill','ult']){
+            await tab(kind);
+            const title=await page.evaluate(k=>{
+                const p=sim.v.players[0];
+                return k==='skill'?ROLES[p.role].skill:HEROES[p.hero].ult;
+            },kind);
+            assert((await page.locator('.s-goods h3').innerText()).includes(title));
+            assert.equal(await page.locator('.s-tiers b').count(),10);
+            await page.locator('[data-view=tree]').click();
+            await branch(2).click();
+            assert.equal(await page.locator('.s-node:enabled').count(),0);
+            await page.locator('[data-view=model]').click();
+            for(let rank=1;rank<10;rank++){
+                await upgrade.click();
+                await page.waitForFunction(([k,n])=>sim.v.players[0].ranks[k]===n,[kind,rank]);
+                if(rank===7){await wait(160);await shot(kind);}
+            }
+            assert.equal(await page.locator('.s-routes button').count(),3);
+            const route=kind==='skill'?0:2,mask=1<<(route*4);
+            await branch(route).click();
+            assert.equal(await page.evaluate(k=>sim.v.players[0][k+'Tree'],kind),0);
+            const name=await page.locator('.s-tree').getAttribute('aria-label');
+            for(const [i,bits] of [[0,1],[1,3],[2,7],[3,15]]){
+                assert.equal(await node(3).isEnabled(),i===3);
+                await node(i).click();
+                await page.waitForFunction(([k,n])=>sim.v.players[0][k+'Tree']===n,[kind,mask*bits]);
+                assert(await branch(1).isDisabled());
+                if(i===(kind==='skill'?1:2)){
+                    await wait(160);await shot(kind+'tree');
+                }
+            }
+            assert.equal(await page.locator('.s-node.lit:disabled').count(),4);
+            await page.locator('[data-view=model]').click();
+            assert((await page.locator('.s-goods h3').innerText()).includes(name.replace('天赋树','')));
+            assert.equal(await page.locator('.s-effects em').count(),0);
+            assert.equal(await page.locator('.s-effects b').first().innerText(),await page.evaluate(k=>{
+                const p=sim.v.players[0];
+                return (k==='skill'?skillPower(p):ultPower(p))+abilityTrack(p,k).unit;
+            },kind));
+        }
+        await tab('stats');
+        for(const stat of ['health','armor','reload','medicine']){
+            await page.locator('[data-stat="'+stat+'"]').click();
+            await page.waitForFunction(k=>sim.v.players[0].ranks[k]===1,stat);
+        }
+        await wait(150);await shot('stats');
+        assert.deepEqual(await page.evaluate(()=>{
+            const p=sim.v.players[0];
+            return [p.hp,p.charge,p.level,p.otherLevel,p.cash,p.skillTree,p.ultTree];
+        }),[99,2160,9,1,6000-1035-1395-1120-285,15,3840]);
+        for(const rank of [2,3]){
+            await page.locator('[data-stat=health]').click();
+            await page.waitForFunction(n=>sim.v.players[0].ranks.health===n,rank);
+        }
+        assert(await page.locator('[data-stat=health]').isDisabled());
+        await page.locator('aside [data-page=skill]').click();
+        assert.equal(await page.locator('.s-node.lit:disabled').count(),4);
+        assert.equal(await branch(0).getAttribute('aria-pressed'),'true');
+        await tab('supplies');
+        assert.equal(await page.locator('.s-slot').count(),2);
+        await key('f');await until(()=>!!document.pointerLockElement);
+        await key('g');await until(()=>sim.v.players[0].hp===175);
+        await wait(120);await shot('trained');
+        await key('x');await until(()=>sim.v.players[0].secondary===-1);
+        await key('x');await until(()=>sim.v.players[0].gun===-1);
+        await shot('unarmed');
+        for(const gun of [0,2,5]){
+            await page.evaluate(gun=>{
+                const p=sim.v.players[0],a=sim.v.items.find(o=>o.type==='weapon'&&o.gun===gun);
+                const dx=p.x-a.x,dz=p.z-a.z;
+                testControls.setLook({yaw:Math.atan2(dx,dz),pitch:Math.atan2(a.y-p.y-1.55,Math.hypot(dx,dz))});
+            },gun);
+            await page.waitForFunction(i=>sim.v.items.some(o=>o.id===sim.v.players[0].pickup&&o.gun===i),gun);
+            await wait(260);
+            if(gun===2)await shot('pickup');
+            await key('f');await page.waitForFunction(i=>sim.v.players[0].gun===i,gun);
+            assert.deepEqual(await page.evaluate(()=>[sim.v.players[0].level,sim.v.players[0].tree]),gun===2?[9,240]:[1,0]);
+        }
+        assert.deepEqual(await page.evaluate(()=>sim.v.items.filter(o=>o.type==='weapon').map(o=>[o.gun,o.level,o.tree])),[[2,9,240]]);
+        await key('1');await until(()=>sim.v.players[0].gun===0);
         if(stress){
             for(const n of [4000,8000]){
                 await page.evaluate(({n,wide})=>{

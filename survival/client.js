@@ -93,7 +93,9 @@ async function launch(){
     const playing=()=>!!(local||replica);
     const active=()=>playing()&&!!view&&!panel&&!inMap&&!over&&!offline;
     const controls=createControls(city,pad,active,shortcut,settings);
-    const ui=createMenu(menu,menuAction),panels=createPanels(overlay,panelAction);
+    let preview;
+    const armory=()=>preview??=createWeaponPreview();
+    const ui=createMenu(menu,menuAction,armory),panels=createPanels(overlay,panelAction,armory);
     const map=createTactical(element('tactical'),world,()=>closePanel(true));
     const link=createLink({room:onRoom,state:onState,retry:onRetry,error:onError});
     function notice(text){
@@ -262,6 +264,7 @@ async function launch(){
         else if(key==='interact'){
             // Rescue/search get the held key. Opening a station consumes
             // this keydown, so finishing a search never opens a menu.
+            if(player.pickup){controls.tap('take:'+player.pickup);return true;}
             if(player.interact||!player.shop)return false;
             showPanel('shop');
         }else return false;

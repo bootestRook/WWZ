@@ -1,6 +1,7 @@
 'use strict';
 // node survival/tests/lan.cjs [--real [html-path]] runs on ephemeral loopback sockets.
 // --browser <playwright-core directory> also uses the host's LAN address and two headless browsers.
+const testPage=require('../../tests/browser-page.cjs');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {once} = require('node:events');
@@ -107,7 +108,7 @@ test('mixed versions fail on entry without reserving a seat or starting a round'
     host.send('create',{name:'甲'});
     const m=await host.next('room');
     assert.equal(m.protocol,protocol);
-    for(const [op,version] of [['create',undefined],['join',0x42535457],['join',0x42535456],['join',0x42535455],['join',0x39535455],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
+    for(const [op,version] of [['create',undefined],['join',0x4253545C],['join',0x4253545B],['join',0x4253545A],['join',0x42535459],['join',0x42535457],['join',0x42535456],['join',0x42535455],['join',0x39535455],['join',0x38535455],['join',0x37535455],['join',0x36535455],['join',0x35535455],['join',0x34535455],['join',0x33535455],['resume',0x32535455]]){
         const old=await connect(),closed=once(old.ws,'close');
         old.send(op,{name:'乙',code:m.room.code,protocol:version});
         assert.match((await old.next('error')).text,/版本不一致/);
@@ -299,6 +300,29 @@ if (real>=0 || browser>=0) test('release HTML: four distinct corners and identic
         assert.deepEqual(snapshot.v,wave[0].v);
     }
     console.log('4P wave',wave[0].v.time,'sent',wave[0].v.sent,server.stats);
+    host.send('input',{seq:2,actions:['drop']});
+    const dropped=await Promise.all(team.map(c=>c.state(v=>v.players[0].seq===2)));
+    const {v:ground}=dropped[0],p=ground.players[0];
+    const gun=ground.items.find(item=>item.type==='weapon');
+    assert.equal(gun.gun,0);
+    assert.equal(gun.ammo,v.players[0].ammo-1);
+    for(const {v:state} of dropped){
+        assert.equal(state.players[0].primary,-1);
+        assert.equal(state.players[0].gun,5);
+        assert.deepEqual(state.items.find(a=>a.id===gun.id),gun);
+    }
+    const dx=p.x-gun.x,dz=p.z-gun.z;
+    const aim={yaw:Math.atan2(dx,dz),pitch:Math.atan2(gun.y-p.y-1.53,Math.hypot(dx,dz))};
+    host.send('input',{seq:3,...aim});
+    await host.state(v=>v.players[0].pickup===gun.id);
+    host.send('input',{seq:4,...aim,actions:['take:'+gun.id]});
+    for(const c of team){
+        const {v:state}=await c.state(v=>v.players[0].seq===4);
+        assert(!state.items.some(a=>a.id===gun.id));
+        assert.equal(state.players[0].gun,gun.gun);
+        assert.equal(state.players[0].ammo,gun.ammo);
+        assert.deepEqual(state.players[0].reserves,p.reserves);
+    }
 });
 
 if (browser>=0) test('Chrome hosts, Edge joins via LAN, reload transfers leadership and restores player control',async t=>{
@@ -317,7 +341,7 @@ if (browser>=0) test('Chrome hosts, Edge joins via LAN, reload transfers leaders
     async function visitor(channel,origin,name) {
         const instance=await chromium.launch({channel,headless:true});
         instances.push(instance);
-        const page=await instance.newPage({viewport:{width:1152,height:648}});
+        const page=await testPage(instance,{viewport:{width:1152,height:648}});
         page.setDefaultTimeout(15000);
         page.on('pageerror',e=>errors.push(e.message));
         page.on('console',m=>{if (m.type()==='error') errors.push(m.text().slice(0,280));});

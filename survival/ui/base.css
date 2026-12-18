@@ -31,3 +31,4 @@ button:focus-visible{outline:2px solid #58efdf;outline-offset:2px}
 }
 @media(pointer:coarse) and (max-width:490px){#pad{zoom:.75}}
 @media(pointer:coarse) and (max-width:366px){#pad div{width:79px;height:79px;left:6px;bottom:5px}}
+@media(pointer:coarse) and (max-width:340px){#pad{zoom:.7}}

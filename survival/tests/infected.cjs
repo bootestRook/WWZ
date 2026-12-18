@@ -6,11 +6,52 @@ const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {runInThisContext}=require('node:vm');
-const source=['cpu/scene.js','cpu/infected.js','cpu/rush.js','survival/render/crowd.js']
+const source=['survival/sim/catalog.js','cpu/scene.js','cpu/infected.js','cpu/rush.js','survival/render/crowd.js']
     .map(name=>readFileSync(join(__dirname,'../..',name),'utf8')).join('\n');
 const build=runInThisContext('(createInfectedBatch=>{'+source+
-    '\nreturn {createBattleDraw}})');
-const frameCounts=[42,42,42,34,34,41,34,32,34,32,32];
+    '\nreturn {createBattleDraw,INFECTED}})');
+const clips=['crawl','','','call','leap','charge','spit','','call','',
+    'slam','leap','spit','charge','spit','call','leap','slam',''];
+const frameCounts=clips.map(clip=>32+({'':0,crawl:10,call:2,leap:2,charge:9,spit:2,slam:3})[clip]);
+
+test('菜单人潮保持三种步态，普通怪移动时延续同一体型和衣色',()=>{
+    const {createBattleDraw,INFECTED}=build(()=>{
+        const models=Array.from({length:frameCounts.length*4},()=>({stride:1,bin:new Float32Array(16*256),fill:0}));
+        return {models,submit(){
+            const rows=[];
+            for(const [index,mesh] of models.entries()){
+                for(let i=0;i<mesh.fill;i+=16){
+                    const p=mesh.bin.subarray(i,i+16);
+                    assert(p.every(Number.isFinite));
+                    assert(p[8]>=0&&p[8]<16&&p[9]===(p[8]+1)%16);
+                    rows.push({skin:index>>2,dye:p[15],x:p[0],z:p[2],stride:p[8]+p[12]});
+                }
+                mesh.fill=0;
+            }
+            return rows;
+        }};
+    });
+    const draw=createBattleDraw(),cam={x:0,y:1.66,z:-100},visible=()=>true;
+    const before=draw(null,cam,0,visible),after=draw(null,cam,1,visible);
+    assert.deepEqual([...new Set(before.map(r=>r.skin))],[0,1,2]);
+    // Actors fade out between the end of each approach and its restart.
+    assert.deepEqual([...new Set(after.map(r=>r.skin))],[0,1,2]);
+    assert(before.some(r=>after.some(q=>r.dye===q.dye&&r.skin===q.skin&&r.z!==q.z)));
+    const runners=INFECTED.filter(t=>!t.rank);
+    function move(time){
+        const actors=[...runners,...Array(32).fill(runners[0])].flatMap(({kind,hp,scale},i)=>
+            [i+1,i,0,-83+5*time,0,kind,hp,scale,0,0]);
+        return draw(null,cam,time,visible,{v:{time,phase:'wave',events:[]},actors}).sort((a,b)=>a.x-b.x);
+    }
+    const first=move(0),second=move(.1);
+    assert.equal(first.length,42);
+    assert.equal(new Set(first.slice(10).map(r=>r.dye)).size,8);
+    for(const [i,r] of first.entries()){
+        assert(r.skin<3&&r.skin===second[i].skin);
+        assert.equal(r.dye,second[i].dye);
+        assert.notEqual(r.stride,second[i].stride);
+    }
+});
 
 test('六种命中有独立反应，衣物血迹跟随角色，正反向倒地和重开不串状态',()=>{
     let packet;
@@ -64,22 +105,25 @@ function validMesh(mesh){
 }
 
 test('攀爬仅看动作阶段。远近模型和死亡首帧延续同一姿势，盾随耐久破裂',()=>{
-    let skin,pose;
-    const draw=build(()=>{
+    let skin,pose,lod,dye;
+    const {createBattleDraw,INFECTED}=build(()=>{
         const models=Array.from({length:frameCounts.length*4},()=>({stride:1,bin:new Float32Array(16),fill:0}));
         return {models,submit(){
             const i=models.findIndex(m=>m.fill);
             skin=i>>2;
+            lod=i%4;
+            dye=models[i].bin[15];
             pose=models[i].bin.slice(8,15);
             models[i].fill=0;
             assert(pose.every(Number.isFinite));
             for(const f of pose.slice(0,4))assert(f>=0&&f<frameCounts[skin]);
             for(const f of pose.slice(4))assert(f>=0&&f<=1);
         }};
-    }).createBattleDraw();
-    const v={phase:'prep',time:0,events:[],infectedHp:[50,100,90,240,130,95,90,200]};
+    });
+    const draw=createBattleDraw();
+    const v={phase:'prep',time:0,events:[],infectedHp:INFECTED.map(t=>t.hp)};
     function frame(kind,action,z=-5,hp=v.infectedHp[kind],fence=false){
-        const actors=[kind+1,0,fence?2:0,fence?-91.6:0,0,kind,hp,1,0,action];
+        const actors=[kind+1,0,fence?2:0,fence?-91.6:0,0,kind,hp,INFECTED[kind].scale,0,action];
         v.time+=1/60;
         draw(null,{x:0,y:1.66,z},v.time,()=>true,{v,actors});
         return pose;
@@ -106,10 +150,27 @@ test('攀爬仅看动作阶段。远近模型和死亡首帧延续同一姿势�
         if(i<11)assert(near[2]>=32&&near[2]<40&&near[3]>=32&&near[3]<40&&near[6]===1);
     }
     assert(frame(0,4.999)[6]<.02);
-    frame(7,0,-5,111);
+    const shield=v.infectedHp[7]*.55;
+    frame(7,0,-5,shield+1);
     assert.equal(skin,9);
-    frame(7,0,-5,110);
-    assert.equal(skin,10);
+    frame(7,0,-5,shield);
+    assert.equal(skin,18);
+    const ordinary=new Set(),unique=new Set();
+    for(const {kind,rank,skill} of INFECTED){
+        const action=[0,3,4,5,6,0,3,0][skill];
+        for(let i=0;i<16;i++){
+            const code=action+i/16;
+            const near=frame(kind,code),model=skin;
+            assert.deepEqual(frame(kind,code,-300),near);
+            assert.equal(skin,model);
+            if(rank===2)assert.equal(lod,2);
+            if(kind===17||kind===24)assert.equal(near[3]===34,i>=11);
+        }
+        if(rank)unique.add(skin);
+        else ordinary.add(skin+'-'+dye);
+    }
+    assert.equal(ordinary.size,10);
+    assert.equal(unique.size,15);
     const leap=frame(2,4.6);
     v.events.push({type:'kill',id:1,t:v.time,eid:3,x:0,y:0,z:0,yaw:0,scale:1,kind:2});
     draw(null,{x:0,y:1.66,z:-5},v.time,()=>true,{v,actors:[]});
@@ -135,14 +196,14 @@ test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏�
             assert.equal(base.mat.length,base.c.length);
             assert.ok(base.mat.every(m=>Number.isInteger(m)&&m>=0&&m<=6));
             for(let i=rig.head.start;i<rig.head.end;i++)assert.ok(base.faceUV[i]>0);
-            const first=frames[0];
+            const first=frames[0],clip=clips[skins-1];
             validMesh(first);
             assert.equal(frames.length,frameCounts[skins-1]);
             for(const [index,pose] of frames.entries()){
                 assert.equal(pose.v.length,first.v.length);
                 assert.ok(pose.v.every(Number.isFinite));
                 assert.deepEqual(pose.i,first.i);
-                if(index===16||index>=21&&index<=32||index===33&&skins!==5&&skins!==6){
+                if(index===16||index>=21&&index<=32||index===33&&clip!=='charge'&&clip!=='leap'||index===34&&clip==='slam'){
                     let floor=Infinity;
                     for(let i=1;i<pose.v.length;i+=3)floor=Math.min(floor,pose.v[i]);
                     assert.ok(Math.abs(floor)<.0001,'floor contact at pose '+index);
@@ -155,7 +216,7 @@ test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏�
             }
             const height=(f,part,row)=>frames[f].v[3*(part.start+row*part.n)+1];
             const head=f=>height(f,rig.head,8);
-            if(skins<=3){
+            if(clip==='crawl'){
                 // Probe every vertex at maximum runner scale. Linear in-between
                 // poses are bounded by these same keys on all four LODs.
                 for(let f=32;f<40;f++){
@@ -174,10 +235,18 @@ test('普通、特殊和破盾模型保持同一拓扑，蹬地、落地和伏�
             assert(head(31)<head(16)-.32);
             for(const [side,[,,arm]] of rig.pairs.entries())
                 assert(height(18+side,arm,16)>height(19-side,arm,16)+.25);
-            if(skins===4||skins===9)assert(head(33)>head(32)+.19);
-            if(skins===5)assert(head(32)<head(16)-.39);
-            if(skins===6)assert(Math.abs(height(33,rig.pairs[0][1],0)-height(37,rig.pairs[0][1],0))>.08);
-            if(skins===7)assert(head(32)>head(33)+.17);
+            if(clip==='call')assert(head(33)>head(32)+.19);
+            if(clip==='leap')assert(head(32)<head(16)-.39);
+            if(clip==='charge')assert(Math.abs(height(33,rig.pairs[0][1],0)-height(37,rig.pairs[0][1],0))>.08);
+            if(clip==='spit')assert(head(32)>head(33)+.17);
+            if(clip==='slam'){
+                for(const [,,arm] of rig.pairs){
+                    assert(height(33,arm,16)>head(33));
+                    assert(height(34,arm,16)<.39);
+                }
+                const plate=frames[34].v.slice(base.v.length).filter((_,i)=>i%3===1);
+                assert(Math.min(...plate)<.005);
+            }
             if(skins>3){
                 validMesh({...first.decorLod,v:first.v});
                 assert.ok(first.decorLod.c.length<first.c.length-base.c.length);

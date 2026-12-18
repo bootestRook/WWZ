@@ -9,7 +9,7 @@ const {createRooms}=require('../lan/rooms.cjs');
 const sim='catalog wire lanes trace surfaces breach combat navigation horde economy bots pursuit respawn session'.split(' ').map(p=>'survival/sim/'+p+'.js');
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...sim,'survival/link.js']
     .map(p=>readFileSync(join(__dirname,'../..',p),'utf8')).join('\n');
-const game=new Function(source+'\nreturn {createReplica,createSession,decodeState,encodeState,deployTeam,GUNS,FRAME_MAGIC}')();
+const game=new Function(source+'\nreturn {createReplica,createSession,decodeState,encodeState,deployTeam,GUNS,SHOP,TRAINING,SKILL_POWER,ULT_POWER,FRAME_MAGIC}')();
 const players=[0,1].map(id=>({id,name:'队友'+id,hero:id,role:id,bot:false}));
 const box=(x,y,z,...size)=>({shapes:[{m:[1,0,0,0,1,0,0,0,1,x,y,z],size}]});
 const cmd=(data={})=>({yaw:0,pitch:0,f:0,r:0,actions:[],...data});
@@ -35,9 +35,67 @@ function fixture(t){
         return s;
     }
     const s=session(),copy=(enemies=[])=>game.decodeState(game.encodeState(s.v,enemies));
-    const client=()=>game.createReplica(world,0);
+    const client=(id=0)=>game.createReplica(world,id);
     return {world,tick,session,s,copy,client,r:client()};
 }
+
+test('联机升级按席位扣费，重发、伪造等级和重连不会改变已购效果',t=>{
+    const {world,tick,client}=fixture(t);
+    const rooms=createRooms({...game,world,createSession(w,opts){
+        const s=game.createSession(w,opts);
+        for(const p of s.v.players)Object.assign(p,{x:-2-p.id,y:.04,z:-75,cash:8000});
+        return s;
+    }});
+    function peer(id){
+        const r=client(id);
+        return {readyState:1,bufferedAmount:0,
+            send(data){
+                if(typeof data!=='string')return r.receive(game.decodeState(data));
+                const msg=JSON.parse(data);
+                assert.notEqual(msg.op,'error',msg.text);
+            },
+            act(op,data={}){rooms.receive(this,{op,...data},'127.0.0.1:1');},
+            players:()=>r.visible().v.players};
+    }
+    const a=peer(0),b=peer(1);
+    a.act('create',{name:'甲',bots:false});
+    const {room:{code},token}=a.seat;
+    b.act('join',{code,name:'乙'});
+    a.act('advance');b.act('ready');a.act('start');
+    const orders=['health','health','armor','reload','medicine'].map(key=>game.TRAINING[key].upgrades[0]);
+    for(const [key,rows,branch] of [['skill',game.SKILL_POWER,1],['ult',game.ULT_POWER,0]]){
+        const nodes=rows[0].paths[branch].nodes;
+        orders.push(...game.TRAINING[key].upgrades);
+        // Reject a different hero/role's entry while the branch is still open.
+        orders.push(rows[1].paths[branch].nodes[0].offer,nodes[3].offer,
+            ...nodes.map(n=>n.offer),nodes[0].offer,rows[0].paths[2].nodes[0].offer);
+    }
+    const pistol=game.GUNS[5],nodes=pistol.paths[2].nodes;
+    const weapon=[...pistol.upgrades,...nodes.map(n=>n.offer)];
+    const attempts=[...orders,...weapon,nodes[0].offer,pistol.paths[1].nodes[0].offer];
+    for(const [i,id] of attempts.entries()){
+        a.act('input',{seq:i+1,actions:['buy:'+id+(i>=orders.length?':1':'')],ranks:{health:3},
+            tree:15,skillTree:15,ultTree:240,cash:9999});
+        rooms.advance(tick(i+1));
+    }
+    for(let i=1;i<=6;i++)rooms.advance(tick(i+attempts.length));
+    const [p,q]=a.players();
+    assert.equal(p.hp,125);
+    assert.equal(p.cash,8000-285-1035-1395-2*560-weapon.reduce((sum,i)=>sum+game.SHOP[i].cost,0));
+    assert.deepEqual([p.tree,p.level,p.otherTree,p.otherLevel],[0,0,0xf00,9]);
+    assert.deepEqual(p.ranks,{skill:9,ult:9,health:1,armor:1,reload:1,medicine:1});
+    assert.deepEqual([q.cash,q.tree,q.otherTree,q.skillTree,q.ultTree],[8000,0,0,0,0]);
+    for(const player of [p,b.players()[0]])assert.deepEqual([player.skillTree,player.ultTree],[0xf0,0xf]);
+    assert.equal(b.players()[0].otherTree,p.otherTree);
+    assert(Object.values(q.ranks).every(n=>n===0));
+    assert.deepEqual(b.players()[0].ranks,p.ranks);
+    rooms.detach(a);
+    const resumed=peer(0);
+    resumed.act('resume',{code,token});
+    const [again]=resumed.players();
+    assert.deepEqual([again.skillTree,again.ultTree],[0xf0,0xf]);
+    assert.deepEqual([again.ranks,again.cash,again.hp,again.otherLevel,again.otherTree],[p.ranks,p.cash,125,9,0xf00]);
+});
 
 test('host and prediction stop at the same core face and share a damage snapshot',t=>{
     const {tick,s,copy,r}=fixture(t);

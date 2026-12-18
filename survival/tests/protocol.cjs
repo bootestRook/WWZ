@@ -6,7 +6,7 @@ const {readFileSync}=require('node:fs');
 const {join}=require('node:path');
 const {createRooms}=require('../lan/rooms.cjs');
 const source=['catalog','wire','session'].map(n=>readFileSync(join(__dirname,'../sim',n+'.js'),'utf8')).join('\n');
-const api=new Function(source+'\nreturn {actorData,encodeState,decodeState,GUNS,deployTeam}')();
+const api=new Function(source+'\nreturn {actorData,encodeState,decodeState,GUNS,deployTeam,INFECTED,SHOP}')();
 const {actorData,encodeState,decodeState}=api;
 
 function actor(id) {
@@ -14,7 +14,7 @@ function actor(id) {
 }
 test('independent actor frames keep IDs across gaps, elevation, effects and all flag combinations',()=>{
     const enemies=Array.from({length:4096},(_,i)=>actor(i+1));
-    const v={phase:'wave',time:10321,infectedHp:[50],events:[{type:'note',id:15913,text:'测试'}]};
+    const v={phase:'wave',time:10321,infectedHp:Array(25).fill(50),events:[{type:'note',id:15913,text:'测试'}]};
     const bytes=encodeState(v,enemies);
     assert.equal(bytes.byteLength,10+Buffer.byteLength(JSON.stringify(v))+7*enemies.length);
     for (let i=0;i<enemies.length;i++) {
@@ -24,7 +24,7 @@ test('independent actor frames keep IDs across gaps, elevation, effects and all 
         if (i&32) e.hp=115.1;
         if (i&64) e.hit=.18;
         if (i&128) e.attack=.5;
-        e.kind=i&7;
+        e.kind=i%25;
         e.yaw=-Math.PI*.75;
         e.scale=1.25;
     }
@@ -46,6 +46,32 @@ test('independent actor frames keep IDs across gaps, elevation, effects and all 
     }
     assert.equal(decodeState(bytes).actors.at(-10),4096);
     assert.equal(decodeState(encodeState(v,[])).actors.length,0);
+});
+
+test('25 种体型共用七字节基础记录，BOSS 高血量、入场和核心告警随快照独立还原',()=>{
+    const enemies=api.INFECTED.map(({kind,hp,scale})=>({...actor(kind+1),kind,hp,scale}));
+    assert.equal(enemies.length,25);
+    Object.assign(enemies.at(-1),{hp:65534,scale:2.4});
+    const infectedHp=enemies.map(e=>e.hp);
+    const v={infectedHp,coreHit:55.12,boss:{id:25,kind:24,hp:65534,maxHp:65534,at:53,front:2},
+        events:[{type:'boss',kind:24,eid:25,front:2},{type:'coreHit'}]};
+    const packet=encodeState(v,enemies);
+    assert.equal(packet.byteLength,10+Buffer.byteLength(JSON.stringify(v))+7*enemies.length);
+    const full=decodeState(packet);
+    assert.deepEqual(full.v,v);
+    for(const [i,e] of enemies.entries()){
+        assert.equal(full.actors[10*i+5],e.kind);
+        assert.equal(full.actors[10*i+6],e.hp);
+        assert.equal(full.actors[10*i+7],Math.fround(Math.round(e.scale*96)/96));
+    }
+    const wounded={...enemies.at(-1),hp:52342.4,y:-6.125,hit:.18,action:6.75};
+    v.boss.hp=wounded.hp;
+    const damaged=encodeState(v,[wounded]);
+    assert.equal(damaged.byteLength,10+Buffer.byteLength(JSON.stringify(v))+18);
+    const {actors,v:copy}=decodeState(damaged);
+    assert.deepEqual(copy.boss,v.boss);
+    assert.deepEqual([actors[0],actors[2],actors[5],actors[6],actors[9]],[25,-6.125,24,52343,6.75]);
+    assert.equal(decodeState(packet).actors.at(-4),65534);
 });
 
 test('eight action codes share one optional byte with a normal attack, including their endpoints',()=>{
@@ -99,9 +125,11 @@ test('reject old and malformed packets before using them as game state',()=>{
     new Uint8Array(legacy,4).set(Buffer.from('{}'));
     assert.throws(()=>decodeState(legacy),/版本/);
     const current=encodeState({},[actor(999)]);
-    const previous=current.slice(0);
-    new DataView(previous).setUint32(0,0x41535455,true);
-    assert.throws(()=>decodeState(previous),/版本/);
+    for(const version of [0x41535455,0x42535459,0x4253545A,0x4253545B,0x4253545C]){
+        const previous=current.slice(0);
+        new DataView(previous).setUint32(0,version,true);
+        assert.throws(()=>decodeState(previous),/版本/);
+    }
     // The previous decoder rejects lengths above 2 MB.
     assert(new DataView(current).getUint32(0,true)>2000000);
     for (let i=0;i<current.byteLength;i++) assert.throws(()=>decodeState(current.slice(0,i)));
@@ -110,6 +138,24 @@ test('reject old and malformed packets before using them as game state',()=>{
     assert.throws(()=>decodeState(extra.buffer));
     new DataView(current).setUint16(8,65535,true);
     assert.throws(()=>decodeState(current));
+});
+
+test('无效敌人类型、体型、生命和扩展标志被拒绝',()=>{
+    for(const kind of [-1,25,31,32,1.5,NaN,undefined,'1'])
+        assert.throws(()=>encodeState({},[{...actor(1),kind}]),/类型/);
+    for(const patch of [{hp:65536},{hp:NaN},{scale:0},{scale:3}])
+        assert.throws(()=>encodeState({},[{...actor(1),...patch}]),/生命|体型/);
+    const base=encodeState({infectedHp:[50]},[actor(1)]);
+    for(const [offset,value,error] of [[-7,25,/类型/],[-7,1,/生命/],[-1,0,/体型/]]){
+        const broken=new Uint8Array(base.slice(0));
+        broken[broken.length+offset]=value;
+        assert.throws(()=>decodeState(broken.buffer),error);
+    }
+    for(const extra of [0,8,255]){
+        const broken=new Uint8Array(encodeState({},[actor(1)]));
+        broken[broken.length-3]=extra;
+        assert.throws(()=>decodeState(broken.buffer),/标志/);
+    }
 });
 
 // In-memory peers expose the same queue lengths as ws. Explicit ticks let
@@ -181,13 +227,15 @@ test('LAN passes each cast edge once, never a client-supplied charge or anchor',
     assert(!('charge' in controls[0]) && !('hook' in controls[0]));
 });
 
-test('LAN transmits melee upgrades through 27 and rejects invalid purchase indices',()=>{
+test('LAN forwards slot upgrades, drops and pickups once and rejects invalid indices',()=>{
     const {team:[a],controls,tick}=setup();
-    for(const [i,index] of [12,16,21,22,27,28,99].entries()){
-        a.act('input',{seq:i+1,actions:['buy:'+index]});
+    const orders=api.SHOP.map((offer,id)=>'buy:'+id+(offer.gun===undefined?'':':'+(id%2)));
+    for(const [i,action] of [...orders,'buy:'+api.SHOP.length,'buy:'+api.SHOP.length+':0',
+        'buy:12:1','buy:002','buy:28:2','buy:28','drop','take:42','take:-1'].entries()){
+        a.act('input',{seq:i+1,actions:[action,action]});
         tick();
     }
-    assert.deepEqual(controls.flatMap(c=>c.actions),['buy:12','buy:16','buy:21','buy:22','buy:27']);
+    assert.deepEqual(controls.flatMap(c=>c.actions),[...orders,'drop','take:42']);
 });
 
 test('jitter holds continuous input briefly, then stops without synthesizing another press',()=>{

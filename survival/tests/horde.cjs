@@ -6,12 +6,12 @@ const {join} = require('node:path');
 const {runInThisContext} = require('node:vm');
 const code = ['../../cpu/motion','../../cpu/rush','../sim/trace','../sim/catalog','../sim/lanes','../sim/pursuit','../sim/navigation','../sim/horde']
     .map(file=>readFileSync(join(__dirname,file+'.js'),'utf8')).join('\n');
-const {createHorde,createLanes,createMotion,createTrace}=runInThisContext('(()=>{'+code+
-    '\nreturn {createHorde,createLanes,createMotion,createTrace}})()');
+const {createHorde,createLanes,createMotion,createTrace,INFECTED,coreUnderAttack}=runInThisContext('(()=>{'+code+
+    '\nreturn {createHorde,createLanes,createMotion,createTrace,INFECTED,coreUnderAttack}})()');
 
 function game(front=0,wave=1,quota=114) {
     let seed=233;
-    const v={front,wave,quota,time:0,phase:'wave',xl:wave%5===0,gate:100,difficulty:0,players:[],sent:0};
+    const v={front,wave,quota,time:0,phase:'wave',xl:wave%5===0,gate:100,coreHit:-10,difficulty:0,players:[],sent:0};
     const world=[{shapes:[{m:[1,0,0,0,1,0,0,0,1,0,-.5,0],size:[500,1,500]}]}];
     const s={v,events:[],enemies:[],kills:[],lanes:createLanes(),clear:()=>true,
         motion:createMotion(world),trace:createTrace(world),
@@ -24,18 +24,89 @@ function game(front=0,wave=1,quota=114) {
     return s;
 }
 
-test('同一种子下，已守波次和每满五分钟分别强化八类感染者，长局封顶',()=>{
+test('主潮 30 波及长局按配额出齐 10 普通、10 精英、5 首领，三档体型不相交',()=>{
+    const ranks=[new Set(),new Set(),new Set()],bosses=[];
+    for(const wave of [...Array.from({length:30},(_,i)=>i+1),200,500]){
+        const quota=wave===500?4800:wave===200?3200:650;
+        const {v,horde,enemies,events}=game(wave%4,wave,quota);
+        const counts=[0,0,0];
+        for(let step=0;step<120 && v.sent<quota;step++){
+            // Only the timetable is under test. Clear each packet on arrival.
+            v.time++;
+            horde.tick(1);
+            for(const e of enemies){
+                const {rank}=INFECTED[e.kind];
+                counts[rank]++;
+                ranks[rank].add(e.kind);
+                const [lo,hi]=[[.86,1.08],[1.26,1.54],[1.95,2.25]][rank];
+                assert(e.scale>=lo && e.scale<=hi);
+                if(rank===2){
+                    assert.equal(e.id,1);
+                    assert.equal(e.lane.front,v.front);
+                    if(v.front===2) assert(e.lane.offset>0,'东侧首领应避开低矮雨棚');
+                    assert(e.hp>3500 && e.strike>=33);
+                    assert.equal(v.boss.id,e.id);
+                    assert.equal(v.boss.maxHp,e.hp);
+                    assert.equal(v.boss.at,v.time);
+                    bosses.push(e.kind);
+                    horde.damage(e,1200,null);
+                    assert.equal(v.boss.hp,e.maxHp-1200);
+                }
+                horde.damage(e,e.hp,null);
+            }
+        }
+        assert.equal(v.sent,quota);
+        assert.equal(counts[1],Math.min(quota/10,Math.max(0,wave-2)*2));
+        assert.equal(counts[2],Number(wave%5===0));
+        assert.equal(counts[0]+counts[1]+counts[2],quota);
+        assert.equal(events.filter(e=>e.type==='boss').length,counts[2]);
+        assert.equal(v.boss,null);
+    }
+    assert.deepEqual(bosses.slice(0,6),[20,21,22,23,24,20]);
+    assert.deepEqual(ranks.map(k=>k.size),[10,10,5]);
+    assert.equal(new Set(INFECTED.map(t=>t.name)).size,25);
+});
+
+test('首领突破应急拦截，实际命中核心才告警，连续受击延长提示但不刷音效',()=>{
+    const s=game(3,5,1),{v}=s;
+    v.guard=9;
+    const alerts=()=>s.events.filter(e=>e.type==='coreHit').length;
+    for(let i=0;i<60*80 && v.gate===100;i++){
+        assert(!coreUnderAttack(v) && !alerts());
+        s.run(1);
+    }
+    assert.equal(v.guard,9);
+    assert.equal(v.gate,93.5);
+    assert.equal(v.coreHit,v.time);
+    const e=s.enemies[0];
+    assert.equal(e.id,v.boss.id);
+    s.run(200);
+    assert(v.gate<93.5 && coreUnderAttack(v));
+    assert.equal(alerts(),1);
+    e.stun=5.2;
+    s.run(301);
+    assert(!coreUnderAttack(v));
+    s.run(120);
+    assert.equal(alerts(),2);
+    s.horde.damage(e,e.hp,null);
+    s.run(301);
+    assert.equal(v.boss,null);
+    assert.equal(v.alive,0);
+    assert(!coreUnderAttack(v));
+});
+
+test('同一种子下，已守波次和每满五分钟分别强化普通怪和精英，长局封顶',()=>{
     function spawn(wave,seconds){
         const s=game(0,wave);
         s.v.time=seconds;
-        s.horde.burst(420);
-        return Array.from({length:8},(_,kind)=>s.enemies.find(e=>e.kind===kind));
+        s.horde.burst(600);
+        return Array.from({length:20},(_,kind)=>s.enemies.find(e=>e.kind===kind));
     }
     const first=spawn(1,0), waveOnly=spawn(17,0), timeOnly=spawn(1,16*300);
     const late=spawn(25,8*300), capped=spawn(100,60000);
-    assert.deepEqual(first.map(e=>e.hp),[90,150,135,360,195,145,130,245]);
-    assert.deepEqual(first.map(e=>e.strike),[6,5,8,15,6,8,17,11]);
-    assert.deepEqual(late.map(e=>e.hp),[104,174,157,418,226,168,151,284]);
+    assert.deepEqual(first.slice(0,8).map(e=>e.hp),[90,150,135,360,195,145,130,245]);
+    assert.deepEqual(first.slice(0,8).map(e=>e.strike),[6,5,8,15,6,8,17,11]);
+    assert.deepEqual(late.slice(0,8).map(e=>e.hp),[104,174,157,418,226,168,151,284]);
     for(const [i,e] of first.entries()){
         const mid=waveOnly[i], end=late[i];
         for(const key of ['hp','pace','strike']){
@@ -48,7 +119,7 @@ test('同一种子下，已守波次和每满五分钟分别强化八类感染�
     }
 });
 
-test('主潮八类感染者的生命叠加难度与成长，生成值与联机默认值一致',()=>{
+test('25 类感染者的生命叠加难度与成长，生成值与联机默认值一致',()=>{
     for(const [difficulty,initial,late] of [
         [1,[117,195,176,468,254,189,169,319],[136,226,204,543,294,219,196,369]],
         [2,[144,240,216,576,312,232,208,392],[167,278,251,668,362,269,241,455]]
@@ -57,10 +128,11 @@ test('主潮八类感染者的生命叠加难度与成长，生成值与联机�
         v.difficulty=difficulty;
         for(const [wave,seconds,hp] of [[1,0,initial],[25,2400,late]]){
             Object.assign(v,{wave,time:seconds});
-            horde.burst(420);
-            assert.deepEqual(v.infectedHp,hp);
-            assert.equal(new Set(enemies.map(e=>e.kind)).size,8);
-            assert(enemies.every(e=>e.hp===hp[e.kind] && e.maxHp===e.hp));
+            horde.burst(600);
+            assert.deepEqual(v.infectedHp.slice(0,8),hp);
+            assert.deepEqual(v.infectedHp,INFECTED.map(t=>Math.round(t.hp*((1+.3*difficulty)*(wave===1?1:1.16)))));
+            assert.equal(new Set(enemies.map(e=>e.kind)).size,20);
+            assert(enemies.every(e=>e.hp===v.infectedHp[e.kind] && e.maxHp===e.hp));
         }
     }
 });
@@ -71,6 +143,7 @@ test('同一波跨过五分钟后只强化新批次，已有伤势保持不变',
     s.run(1);
     const first=s.enemies[0],pace=first.pace;
     s.horde.damage(first,20,null);
+    s.rand=()=>0; // Select the same ordinary kind after the clock ticks over.
     s.run(30);
     assert.deepEqual([first.hp,first.maxHp,first.pace],[70,90,pace]);
     assert(s.enemies.some(e=>e.kind===0 && e.maxHp===91));
@@ -106,11 +179,11 @@ test('四区按组推进，侧翼增援。无人防守时核心被摧毁，攻�
         assert.equal(s.enemies.length,s.v.sent);
         assert.equal(s.kills.length,0);
         for(let i=0;i<60*100 && s.v.sent<s.v.quota;i++){
-            for(const e of s.enemies)s.horde.damage(e,1e3,null);
+            for(const e of s.enemies)s.horde.damage(e,e.hp,null);
             s.run(1);
         }
         assert.equal(s.v.sent,s.v.quota);
-        for(const e of s.enemies)s.horde.damage(e,1e3,null);
+        for(const e of s.enemies)s.horde.damage(e,e.hp,null);
         s.run(60);
         assert.equal(s.enemies.length,0);
         assert.equal(s.kills.length,s.v.quota);
@@ -156,7 +229,7 @@ test('四千只跨路线移动时空间索引与逐只检查一致，死亡仅�
     const s=game(), ids=rows=>rows.map(e=>e.id).sort((a,b)=>a-b);
     s.horde.burst(4000);
     assert.equal(new Set(s.enemies.map(e=>e.id)).size,4000);
-    assert.equal(new Set(s.enemies.map(e=>e.kind)).size,8);
+    assert.equal(new Set(s.enemies.map(e=>e.kind)).size,20);
     const record=new Map(s.enemies.map(e=>[e.id,e.lane]));
     for(let i=0;i<8;i++){
         const [x,z,r]=[[-72,-35,15],[0,-76,8],[65,-24,40],[0,0,30]][i%4];
@@ -267,8 +340,9 @@ test('呼号、伏击扑跃、蛮冲和疫蚀范围攻击都能在真实移动�
 // Keep one actual spawn on level ground and let acquisition, not a forced
 // special state, start the fight.
 function duel(kind,distance) {
-    const s=game();
-    s.horde.burst(420);
+    const s=kind>=20?game(0,(kind-19)*5,1):game();
+    if(kind>=20)s.run(1);
+    else s.horde.burst(600);
     const e=s.enemies.find(a=>a.kind===kind);
     for (const a of s.enemies) if (a!==e) s.horde.damage(a,a.hp,null);
     Object.assign(e,{x:0,y:0,z:0,yaw:0});
@@ -278,6 +352,44 @@ function duel(kind,distance) {
     s.run(1);
     return {s,e,p};
 }
+test('五种首领各有前摇与范围攻击，爆头不能打断，释放后存活',()=>{
+    for(const [kind,d,clip,r] of [[20,6,5,3.1],[21,9,6,0],[22,4,3,7],[23,5,4,3.8],[24,4,3,5.8]]){
+        const {s,e,p}=duel(kind,d);
+        const q={...p,id:1,x:1.5},covered={...p,id:2};
+        s.v.players.push(q,covered);
+        s.clear=(a,b)=>b!==covered;
+        s.run(4);
+        assert.equal(Math.floor(e.action),clip);
+        assert(s.events.some(a=>a.type==='threat' && a.kind===kind));
+        s.horde.damage(e,20,p,true,true);
+        assert(e.special && !e.stun);
+        for(let i=0;i<120 && p.hp===100;i++)s.run(1);
+        assert.equal(p.hp,100-e.strike,'命中 '+kind);
+        assert.equal(q.hp,p.hp);
+        assert.equal(covered.hp,100);
+        assert.equal(s.v.boss.hp,e.maxHp-21);
+        if(kind===21)assert.equal(s.v.acid.length,3);
+        else assert(s.events.some(a=>a.type==='blast' && a.radius===r));
+        if(kind===22){
+            p.hp=1000;
+            s.run(600);
+            assert(s.events.filter(a=>a.type==='threat' && a.kind===22).length>=2);
+        }
+    }
+});
+test('新增精英分别可持续砸地、快速扑跃、留下大范围长效酸池',()=>{
+    const heavy=duel(17,3);
+    heavy.s.run(65);
+    assert(heavy.e.hp>0 && heavy.p.hp<100 && heavy.s.events.some(a=>a.radius===3.65));
+    const fast=duel(18,4);
+    fast.s.run(18);
+    assert(fast.e.y>0 && fast.e.readyAt<150);
+    const swamp=duel(19,9);
+    swamp.s.run(48);
+    const [pool]=swamp.s.v.acid;
+    assert.equal(pool.r,3.45);
+    assert.equal(pool.end-pool.land,4.5);
+});
 test('长途追击只转向十米内最近的活人，换人冷却三秒，倒地仍沿原路回撤',()=>{
     const {s,e,p}=duel(0,18);
     p.z=-150;

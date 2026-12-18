@@ -1,10 +1,11 @@
-// Real browser mouse input with ordered latency on both WebSocket directions.
+// Page-local input with simulated pointer lock and ordered latency on both WebSocket directions.
 // All instrumentation lives in the test page. No game-time or world changes.
 'use strict';
 const assert=require('node:assert/strict');
 const {once}=require('node:events');
 const {readFileSync}=require('node:fs');
 const {resolve}=require('node:path');
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const {createLanServer}=require('./lan/server.cjs');
 
@@ -69,7 +70,7 @@ async function run(){
     server.listen(0,'127.0.0.1');await once(server,'listening');
     const browser=await chromium.launch({channel:process.argv[3]||'chrome',headless:true});
     try{
-        const page=await browser.newPage({viewport:{width:1280,height:720}}),errors=[];
+        const page=await testPage(browser,{viewport:{width:1280,height:720}}),errors=[];
         const action=op=>page.locator('#menu [data-op="'+op+'"]').first().click();
         const until=f=>page.waitForFunction(f);
         const wait=ms=>page.waitForTimeout(ms);

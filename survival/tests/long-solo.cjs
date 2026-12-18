@@ -20,7 +20,7 @@ function load(page){
         return gunzipSync(Buffer.from(html.slice(start,end),'base64')).toString('utf8');
     }
     const sim=unpack('sim'),scene=unpack('scene');
-    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,createTrace,createLanes,createWayfinder,actorData,GUNS};')(),
+    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,createTrace,createLanes,createWayfinder,actorData,GUNS,AMMO,SHOP,reserve};')(),
         world:JSON.parse(scene),simHash:hash(sim),sceneHash:hash(scene)};
 }
 
@@ -45,7 +45,7 @@ function run(opt){
     assert(v.phase==='prep'&&v.wave===1&&v.surge===surge);
     assert.equal(v.players.length,4);
     assert(v.players.every((p,i)=>p.id===i&&p.bot===(i!==0)));
-    const pilot=createPilot(game.createLanes(),game.createTrace(game.defenceObjects(game.world.objects)),0,1,game.createWayfinder,game.GUNS);
+    const pilot=createPilot(game.createLanes(),game.createTrace(game.defenceObjects(game.world.objects)),0,1,game);
     const started=performance.now();
     const elapsed=()=>round((performance.now()-started)/1000);
     function log(record){
@@ -65,7 +65,7 @@ function run(opt){
         const before=performance.now(),steps=[],combat=[];
         const crew=v.players.map(p=>({id:p.id,bot:p.bot,role:p.role,kills:p.kills,shots:0,
             saves:p.saves,hits:0,downs:0,hpDrop:0,hpMin:p.hp,hp:p.hp,gun:p.gun,ammo:p.ammo,
-            stock:p.stock,stockMin:p.stock,x:p.x,z:p.z}));
+            stock:game.reserve(p),stockMin:game.reserve(p),x:p.x,z:p.z}));
         let peak=0,sent=0,low=gate,previousGate=gate,gateDrop=0,waveOrders=0;
         log({event:'prep',wave,front,flank:v.flank?.index??null,quota,xl,time:round(time),gate:round(gate)});
         while(v.wave===wave&&v.phase!=='over'){
@@ -98,13 +98,14 @@ function run(opt){
             for(const p of v.players){
                 const c=crew[p.id];
                 travel[p.id]+=Math.hypot(p.x-c.x,p.z-c.z);
-                assert(Number.isFinite(travel[p.id]+p.hp+p.cash+p.ammo+p.stock));
-                assert(p.hp>=0&&p.hp<=100&&p.ammo>=0&&p.stock>=0);
+                assert(Number.isFinite(travel[p.id]+p.hp+p.cash+p.ammo));
+                assert(p.hp>=0&&p.hp<=100&&p.ammo>=0);
+                assert(p.reserves.length===game.AMMO.length&&p.reserves.every(n=>Number.isSafeInteger(n)&&n>=0));
                 if(!p.hp&&c.hp)c.downs++;
                 c.hpDrop+=Math.max(0,c.hp-p.hp);
                 c.hpMin=Math.min(c.hpMin,p.hp);
-                c.hp=p.hp;c.gun=p.gun;c.ammo=p.ammo;c.stock=p.stock;
-                c.stockMin=Math.min(c.stockMin,p.stock);
+                c.hp=p.hp;c.gun=p.gun;c.ammo=p.ammo;c.stock=game.reserve(p);
+                c.stockMin=Math.min(c.stockMin,c.stock);
                 c.x=p.x;c.z=p.z;
             }
         }

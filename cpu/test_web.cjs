@@ -1,6 +1,7 @@
-// Exercise the packaged file with no network and no WebGL, including real pointer lock.
+// Exercise the packaged file with no network and no WebGL, with simulated pointer lock.
 // Optional arguments: installed playwright-core directory, browser channel,
 // path to a packaged build (use the same sequence to benchmark earlier builds).
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const {pathToFileURL}=require('node:url');
 const assert=require('node:assert/strict');
@@ -9,7 +10,7 @@ const options={headless:true,channel:process.argv[3]||'msedge',
     args:['--disable-gpu','--disable-webgl','--disable-webgpu','--disable-features=Vulkan,WebGPU']};
 
 async function test(browser){
-    const page=await browser.newPage({viewport:{width:1280,height:720},offline:true});
+    const page=await testPage(browser,{viewport:{width:1280,height:720},offline:true});
     const errors=[],external=[];
     page.on('pageerror',e=>errors.push(e.message));
     page.on('console',m=>{if(m.type()==='error')errors.push(m.text().slice(0,300));});

@@ -457,17 +457,22 @@ function createWeaponRenderer(canvas,inspect) {
             for(let i=0;i<3;i++)block(u,y+6.38-i*.31,z-.06-i*.67,2.8,.51,.42,trim,.22,3);
         }
         // Finish the rear and underside hidden by the shooter's hands and camera.
-        const butt=gun===1?0:gun===2?-5:scope?-12:-8;
+        const butt=short?24:gun===1?0:gun===2?-5:scope?-12:-8;
         if(inspect){
             const compact=gun===1,scatter=gun===2;
-            loft([[butt,0,-3,5.5,13],[butt+2,0,-3,6,13],[butt+6,0,-1,6,9],
-                [10,0,.2,4.5,4],[17,0,.2,4.5,4]],navy,1);
-            block(0,-3,butt,5.9,13,1.8,charcoal,.85,1);
-            block(0,-3,butt+1.2,6.2,12,.7,color);
-            block(0,.25,13,4.8,3.2,5.4,steel);
-            if(!compact){
-                block(0,3,2,6.3,2.6,14,charcoal,.8,1);
-                block(0,-4.67,6,3,1.5,20,steel);
+            if(short){
+                loft([[24,0,-1,5,6],[27,0,-.75,5.7,8],[31,0,-.5,5.9,8.4]],navy);
+                for(let i=0;i<3;i++)block(0,3,27+i*1.25,5.6,.62,.65,steel);
+            }else{
+                loft([[butt,0,-3,5.5,13],[butt+2,0,-3,6,13],[butt+6,0,-1,6,9],
+                    [10,0,.2,4.5,4],[17,0,.2,4.5,4]],navy,1);
+                block(0,-3,butt,5.9,13,1.8,charcoal,.85,1);
+                block(0,-3,butt+1.2,6.2,12,.7,color);
+                block(0,.25,13,4.8,3.2,5.4,steel);
+                if(!compact){
+                    block(0,3,2,6.3,2.6,14,charcoal,.8,1);
+                    block(0,-4.67,6,3,1.5,20,steel);
+                }
             }
             // Pistol grip, trigger and guard.
             loft([[3,0,27,5.4,9],[6,0,26,5,6],[15,0,22,5,6.2],[17,0,22,5.6,7]],charcoal,1,true);
@@ -479,7 +484,7 @@ function createWeaponRenderer(canvas,inspect) {
             if(scatter){
                 block(0,-4.6,54,5.9,4.9,34,navy,1.9);
                 block(0,-4.6,70.7,6,5,2,steel,1.9);
-            }else{
+            }else if(!short){
                 const len=scope?11:compact?18:16,depth=compact?4.9:8.1;
                 const tipZ=compact?43:scope?42.5:46;
                 loft([[3,0,42,5,depth],[8,0,42,5,depth],[len,0,tipZ,5,depth]],navy,0,true);
@@ -525,9 +530,7 @@ function createWeaponRenderer(canvas,inspect) {
         gl.useProgram(prog);
         for(const key of ['projection','offset','angles','hand','cell','pulse','plume','flameTint','charge','accent','center','chain'])
             uniforms[key]=gl.getUniformLocation(prog,key);
-        if(inspect){
-            for(const {weapon} of ROLES)if(!models[weapon])models[weapon]=mesh(weapon);
-        }else GUNS.forEach((_,gun)=>models[gun]=mesh(gun));
+        GUNS.forEach((_,gun)=>models[gun]=mesh(gun));
         gl.disable(gl.DITHER);
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.BLEND);
@@ -546,10 +549,7 @@ function createWeaponPreview(){
     const canvas=document.createElement('canvas');
     const {gl,uniforms,models}=createWeaponRenderer(canvas,true);
     let gun,yaw,pitch,drag;
-    function draw(){
-        if(!canvas.clientWidth||!canvas.clientHeight||gl.isContextLost())return;
-        const ratio=Math.min(2,devicePixelRatio*1.5);
-        const w=Math.round(canvas.clientWidth*ratio),h=Math.round(canvas.clientHeight*ratio);
+    function paint(w,h){
         if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
         const {vao,solid,tip,butt,points}=models[gun];
         const center=(tip+4+butt)/2,bank=gun===CLUB?-.24:-.11,distance=230;
@@ -576,6 +576,11 @@ function createWeaponPreview(){
         gl.bindVertexArray(vao);
         gl.drawArrays(gl.TRIANGLES,0,solid);
     }
+    function draw(){
+        if(!canvas.clientWidth||!canvas.clientHeight||gl.isContextLost())return;
+        const ratio=Math.min(2,devicePixelRatio*1.5);
+        paint(Math.round(canvas.clientWidth*ratio),Math.round(canvas.clientHeight*ratio));
+    }
     canvas.onpointerdown=e=>{
         if(e.button||!e.isPrimary)return;
         canvas.setPointerCapture(e.pointerId);
@@ -590,11 +595,22 @@ function createWeaponPreview(){
     canvas.onlostpointercapture=()=>drag=null;
     canvas.addEventListener('webglcontextrestored',draw);
     new ResizeObserver(draw).observe(canvas);
-    return (stage,id)=>{
+    function mount(stage,id){
         if(gun!==id){gun=id;yaw=-1.89;pitch=.3;}
         stage.append(canvas);
         draw();
-    };
+    }
+    // Capture the same meshes once while the turntable is off screen.
+    const pictures=[];
+    function picture(id){
+        if(!pictures[id]){
+            gun=id;yaw=-1.75;pitch=.2;
+            paint(512,160);
+            pictures[id]=canvas.toDataURL();
+        }
+        return pictures[id];
+    }
+    return {mount,picture};
 }
 
 function createHands(canvas){
@@ -631,7 +647,7 @@ function createHands(canvas){
         }
         gl.viewport(0,0,width,height);
         gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-        if(p.hp<=0){owner=-1;return;}
+        if(p.hp<=0||p.gun<0){owner=-1;return;}
         dt=min(.1,dt);
         time+=dt;shot+=dt;drawTime+=dt;melee+=dt;heal+=dt;skill+=dt;
         if(owner!==p.id){
@@ -644,7 +660,7 @@ function createHands(canvas){
             oldGun=lastGun;oldCharge=charge;lastGun=p.gun;
             kick=momentum=burst=grasp=rotate=pull=rev=0;shot=melee=1;
         }
-        const config=GUNS[p.gun];
+        const config=weaponConfig(p);
         charge=config.melee?0:p.ammo/config.mag;
         let shots=0;
         for(const ev of events){
@@ -676,12 +692,13 @@ function createHands(canvas){
         gl.uniform3f(uniforms.accent,(tint>>16)/255,((tint>>8)&255)/255,(tint&255)/255);
         gl.bindVertexArray(model.vao);
         if(GUNS[gun].melee){
+            const rate=stow?1:GUNS[gun].interval/config.interval;
             const lateral=sin(step)*speed+.63*max(-1,min(1,swayX*4));
             const bob=.2*breath-.62*speed*cos(step*2)-1.65*lift+.64*max(-1,min(1,swayY*4));
             const lower=3*run+31*raise+5*max(work,glow,cast);
             if(gun===CLUB){
                 // Cross the aim point on the way out, recover below it.
-                const elapsed=GUNS[gun].interval-p.swing+.013;
+                const elapsed=GUNS[CLUB].interval-p.swing*rate+.013;
                 const sweep=ramp(0,.15,elapsed)*(1-ramp(.17,.36,elapsed));
                 const back=bump(.16,.36,elapsed);
                 gl.uniform3f(uniforms.offset,wide*(18+lateral-24*sweep),-15+bob-lower-4*back,9*sweep);
@@ -691,7 +708,7 @@ function createHands(canvas){
                 // Spin the links down after release instead of freezing them
                 // between authoritative contact ticks.
                 rev=ease(rev,!stow&&p.swing>0?1:0,24,dt);
-                chain=(chain+dt*rev*153) % 132;
+                chain=(chain+dt*rev*153*rate) % 132;
                 gl.uniform1f(uniforms.chain,chain);
                 const buzz=sin(time*147)*rev;
                 gl.uniform3f(uniforms.offset,wide*(29+.68*lateral-4*rev)+6*(1-wide),-29+bob-lower+.24*buzz,4+9*rev);

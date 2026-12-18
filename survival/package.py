@@ -86,7 +86,7 @@ def scripts(sim):
         bundle(CPU,'scene.js gpu-scene.js gpu-decals.js atmosphere.js infected.js infected-batch.js rush.js indirect.js gpu.js voxels.js dust.js'),
         bundle(HERE/'sim','trace.js breach.js'),
         bundle(HERE/'render','crowd.js impacts.js ordnance.js scars.js abilities.js props.js worker.js')])
-    ui = bundle(HERE/'ui','portrait.js icons.js menu.js hands.js hud.js sound.js tactical.js panels.js controls.js')
+    ui = bundle(HERE/'ui','portrait.js icons.js menu.js hands.js hud.js sound.js tactical.js shop.js panels.js controls.js')
     main = '\n'.join(['"use strict";',sim,ui,bundle(HERE,'link.js client.js')])
     return worker,main
 
@@ -94,7 +94,7 @@ def build():
     sim=simulation()
     worker,main=scripts(sim)
     styles=[]
-    for name in ('base','menu','hud','tactical','panels'):
+    for name in ('base','menu','hud','tactical','panels','shop'):
         text=read(HERE/'ui'/f'{name}.css')
         if text.count('{')!=text.count('}'):
             raise ValueError(f'Unbalanced CSS braces in {name}.css')

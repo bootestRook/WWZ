@@ -1,11 +1,12 @@
-// Drive the release page at wall-clock speed. Only the control sampler is
-// substituted. No injected health, currency, damage, warping or wave changes.
+// Drive the release page at wall-clock speed. The control sampler and pointer
+// lock are simulated. No injected health, currency, damage, warping or wave changes.
 'use strict';
 const {readFileSync,appendFileSync,mkdirSync}=require('node:fs');
 const {join,resolve}=require('node:path');
 const {once}=require('node:events');
 const {pathToFileURL}=require('node:url');
 const assert=require('node:assert/strict');
+const testPage=require('../tests/browser-page.cjs');
 const {chromium}=require(process.argv[2]||'playwright-core');
 const {createPilot}=require('./tests/pilot.cjs');
 const {createHash}=require('node:crypto');
@@ -71,7 +72,7 @@ function instrument(id,seats,createPilot){
             Object.defineProperty(c,'angle',{get:()=>aim||angle.call(c)});
             c.sample=()=>{
                 if(!v)return {yaw:0,pitch:0,actions:[]};
-                driver??=createPilot(createLanes(),createTrace(defenceObjects(world.objects)),id,seats,createWayfinder,GUNS);
+                driver??=createPilot(createLanes(),createTrace(defenceObjects(world.objects)),id,seats,{createWayfinder,GUNS,SHOP,AMMO,reserve});
                 const list=latest?.actors||actorData(s.enemies,actors?.buffer);
                 actors=list;
                 const cmd=driver(v,p,list);
@@ -82,7 +83,7 @@ function instrument(id,seats,createPilot){
         };
         const data=()=>({id,phase,wave:v.wave,t:+v.time.toFixed(2),cleared:v.cleared,
             gate:+v.gate.toFixed(1),quota:v.quota,kills:v.kills,personal:p.kills,hp:p.hp,role:p.role,
-            x:+p.x.toFixed(1),z:+p.z.toFixed(1),stock:p.stock,ammo:p.ammo,gun:p.gun,cash:p.cash,
+            x:+p.x.toFixed(1),z:+p.z.toFixed(1),stock:reserve(p),ammo:p.ammo,gun:p.gun,cash:p.cash,
             peak,seen,frames,w,h,networkFrames,shots,predicted,matched,reason:v.reason,
             humans:v.players.filter(a=>!a.bot).length,bots:v.players.filter(a=>a.bot).length});
         window.createHUD=(...args)=>{
@@ -126,7 +127,7 @@ async function run(){
         log({event:'start',file,sha256:createHash('sha256').update(readFileSync(file)).digest('hex'),seats,goal,surge,width,channel});
         const click=(p,op)=>p.locator('#menu [data-op="'+op+'"]').first().click();
         for(let id=0;id<seats;id++){
-            const page=await browser.newPage({offline:!lan,viewport:{width,height:Math.round(width*9/16)}});
+            const page=await testPage(browser,{offline:!lan,viewport:{width,height:Math.round(width*9/16)}});
             pages.push(page);
             page.setDefaultTimeout(20000);
             page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack);});

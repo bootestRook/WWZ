@@ -46,25 +46,42 @@ function createRadar(canvas,world){
     beam.addColorStop(0,'#72ffe47a');beam.addColorStop(1,'#72ffe400');
     // One tiny dot per occupied cell keeps dense waves from filling the map.
     const cell=4,cols=Math.ceil(180/cell),occupied=new Uint8Array(cols*cols);
+    const elites=[];
     function contacts(p,actors,below){
-        occupied.fill(0);
+        occupied.fill(0);elites.length=0;
+        let boss;
         c.save();c.rotate(p.yaw);c.beginPath();
         for(let i=0;i<actors.length;i+=10){
             if(actors[i+6]<=0||(actors[i+2]< -2.5)!==below)continue;
             let x=(actors[i+1]-p.x)*scale,z=(actors[i+3]-p.z)*scale;
             const d2=x*x+z*z;
             if(d2>82*82)continue;
+            const kind=actors[i+5],large=isBoss(kind);
             // Keep close contacts outside the player's arrow, on the same bearing.
-            if(d2<15*15){
-                if(!d2)z=-15;
-                else {const k=15/Math.sqrt(d2);x*=k;z*=k;}
+            const limit=large?23:15;
+            if(d2<limit*limit){
+                if(!d2)z=-limit;
+                else {const k=limit/Math.sqrt(d2);x*=k;z*=k;}
+            }
+            if(large){
+                const a=Math.atan2(x,-z)+p.yaw,r=Math.min(74,Math.hypot(x,z));
+                boss=[r*Math.sin(a),-r*Math.cos(a)];
+                continue;
             }
             const index=Math.floor((z+90)/cell)*cols+Math.floor((x+90)/cell);
+            if(isElite(kind)){
+                if(occupied[index]!==2)elites.push(x,z);
+                occupied[index]=2;
+                continue;
+            }
             if(occupied[index])continue;
             occupied[index]=1;
             c.moveTo(x+1.5,z);c.arc(x,z,1.5,0,turn);
         }
-        c.fillStyle='#ff3838';c.fill();c.restore();
+        c.fillStyle='#ff3838';c.fill();
+        for(let i=0;i<elites.length;i+=2)eliteContact(c,elites[i],elites[i+1]);
+        c.restore();
+        return boss;
     }
     let last=-Infinity;
     return (v,p,actors)=>{
@@ -84,12 +101,16 @@ function createRadar(canvas,world){
         }
         c.restore();
         c.fillStyle=beam;c.beginPath();c.moveTo(0,0);c.lineTo(-46,-69);c.lineTo(46,-69);c.fill();
-        contacts(p,actors,below);
+        const boss=contacts(p,actors,below);
         const northX=Math.sin(p.yaw),northY=-Math.cos(p.yaw);
         c.save();c.translate(northX*81,northY*81);
         disk(7,ink);c.font='bold 11px Arial';c.textAlign='center';c.fillStyle='#fbfbef';c.fillText('N',0,4);
         c.restore();
         const taken=[];
+        if(boss){
+            bossContact(c,...boss);
+            taken.push(boss);
+        }
         function mark(o,core){
             const x=o.x-p.x,z=o.z-p.z,d=Math.hypot(x,z)*scale;
             const r=Math.min(65,Math.max(core?32:28,d)),angle=Math.atan2(x,-z)+p.yaw;
@@ -102,7 +123,7 @@ function createRadar(canvas,world){
             }
             taken.push([u,w]);
             c.save();c.translate(u,w);
-            const color=core?(v.time-v.coreHit<1||v.gate<=30?'#ff7560':'#ffbb55'):o.down?'#ff7560':'#b7d8ff';
+            const color=core?(coreUnderAttack(v)||v.gate<=30?'#ff7560':'#ffbb55'):o.down?'#ff7560':'#b7d8ff';
             if(d>65&&u*northX+w*northY<64){
                 c.save();c.rotate(Math.atan2(u,-w));c.fillStyle=color;
                 c.beginPath();c.moveTo(0,-20);c.lineTo(5,-15);c.lineTo(-5,-15);c.fill();
@@ -140,8 +161,11 @@ function createHUD(root,world){
     const field=k=>`<span data-h="${k}"></span>`;
     const bar=k=>`<i class="gauge"><i data-h="${k}"></i></i>`;
     const ability=(kind,key)=>`<span class="cast-slot" data-h="${kind}">
-        <span class="orb"><span class="glyph" data-h="${kind}Icon"></span><span class="readout" data-h="${kind}time"></span></span>
-        <span class="bind"><kbd>${key}</kbd>${field(kind+'Name')}</span></span>`;
+        <span class="orb"><span class="glyph" data-h="${kind}Icon"></span>
+            ${kind==='hook'?'':`<span class="tier" data-h="${kind}Tier"></span>`}
+            <span class="readout" data-h="${kind}time"></span></span>
+        <span class="bind"><kbd>${key}</kbd>${field(kind+'Name')}
+            ${kind==='hook'?'':`<span class="path" data-h="${kind}Path"></span>`}</span></span>`;
     const pad=n=>String(n).padStart(2,'0');
     const compass=['北','东北','东','东南','南','西南','西','西北'];
     const ticks=Array.from({length:13},(_,i)=>`<i><span>${compass[(i+6)%8]}</span></i>`).join('');
@@ -154,7 +178,13 @@ function createHUD(root,world){
                 <div class="zone"><b>${field('front')}</b>${field('phase')}</div>
                 <div class="timer">${field('timer')}${field('caption')}</div>
             </div>
-            <div class="gate">${icon('core')}核心${bar('gatehp')}${field('gate')}${icon('charge')}${field('bank')}</div>
+            <div class="gate">${icon('core')}<span class="core-label">核心</span>
+                <span class="core-alert" role="alert" data-h="coreAlert" hidden>${icon('core')}核心受袭</span>
+                ${bar('gatehp')}${field('gate')}${icon('charge')}${field('bank')}</div>
+            <div class="boss" data-h="boss" hidden>
+                <div class="boss-title"><b role="alert">${icon('kill')}${field('bossTag')}${field('bossName')}</b>${field('bossReadout')}</div>
+                ${bar('bossHp')}
+            </div>
             <div class="order" data-h="order">${icon('goal')}${field('task')}${field('score')}${field('reward')}</div>
             <div class="ready" data-h="rally"><kbd>T</kbd>提前开波</div>
             <div class="order" data-h="pursuit" hidden>${icon('marker')}${field('pressure')}</div>
@@ -165,17 +195,19 @@ function createHUD(root,world){
         <div class="team">${`<div class="mate" hidden>${badge}<div><b></b><i class="gauge"><i></i></i></div><span></span></div>`.repeat(3)}</div>
         <div class="loadout">
             <div class="identity"><b data-h="role"></b><span data-h="who"></span>${icon('kill')}${field('kills')}</div>
-            <div class="hp">${icon('med')}${field('hp')}<div>${bar('health')}${bar('armor')}</div>${field('shield')}
+            <div class="hp">${icon('med')}<span class="life">${field('hp')}${field('maxHp')}</span>
+                <div class="vitals">${bar('health')}${bar('barrier')}<div>${field('armor')}${field('shield')}</div></div>
                 <span class="aid"><kbd>G</kbd>${icon('med')}${field('med')}</span></div>
         </div>
         <div class="abilities">${ability('hook','C')}${ability('skill','E')}${ability('ult','Q')}</div>
         <div class="magazine">
             <div class="money">${icon('cash')}物资${field('cash')}</div>
-            <div class="gun">${field('gun')}<kbd data-h="slot"></kbd></div>
-            <div class="count">${field('ammo')}<i>/</i>${field('stock')}</div>
+            <div class="gun"><b data-h="slot"></b>${field('gun')}</div>
+            <div class="count">${field('ammo')}<i>/</i>${field('stock')}<small data-h="caliber"></small></div>
             ${bar('shots')}
             <div class="melee-input">${field('mode')}${field('reach')}</div>
-            <div class="hotkeys"><kbd data-h="weaponKey"></kbd>${field('weaponAction')}<kbd>V</kbd>近战<kbd>M</kbd>地图</div>
+            <div class="stowed" data-h="stowed"></div>
+            <div class="hotkeys"><kbd data-h="weaponKey"></kbd>${field('weaponAction')}<kbd>V</kbd>近战<kbd>X</kbd>丢弃</div>
         </div>
         <div class="sight" data-h="sight">
             <div class="reticle" data-h="cross"><i></i><i></i><i></i><i></i></div>
@@ -238,32 +270,49 @@ function createHUD(root,world){
             ui.skill.style.setProperty('--ink',role.color);
             text(ui.skillName,role.skill);
         }
+        text(ui.ultTier,p.ranks.ult+1);
+        text(ui.skillTier,p.ranks.skill+1);
+        text(ui.ultPath,abilityPath(p,'ult')?.name||'');
+        text(ui.skillPath,abilityPath(p,'skill')?.name||'');
         const ready=p.charge>=ULT_COST;
         meter(ui.ult,p.charge/ULT_COST,ready?'ready':'charging');
         text(ui.ulttime,ready?'就绪':Math.floor(100*p.charge/ULT_COST)+'%');
-        meter(ui.skill,1-p.skill/role.cool,p.buff>0?'active':p.skill>0?'cooling':'ready');
+        meter(ui.skill,1-p.skill/skillCooldown(p),p.buff>0?'active':p.skill>0?'cooling':'ready');
         text(ui.skilltime,p.buff>0?Math.ceil(p.buff)+'s':p.skill>0?Math.ceil(p.skill)+'s':'');
         const range=p.hook?Math.hypot(p.hook.x-p.x,p.hook.y-p.y-1.66,p.hook.z-p.z):p.hookRange;
         ui.cross.classList.toggle('in-reach',!!p.hookRange);
         meter(ui.hook,p.hook?1-range/p.hook.distance:1,p.hook?'active':'ready');
         text(ui.hooktime,range?Math.round(range)+'m':'');
     }
-    function updateStatus(v,p,ads){
-        const prep=v.phase==='prep',sec=Math.max(0,Math.ceil(v.left)),role=ROLES[p.role],gun=GUNS[p.gun];
+    function updateStatus(v,p,ads,gun){
+        const prep=v.phase==='prep',sec=Math.max(0,Math.ceil(v.left)),role=ROLES[p.role];
         root.classList.toggle('h-prep',prep);
         root.classList.toggle('h-xl',!!v.xl);
         root.classList.toggle('h-urgent',prep&&sec<=10);
         root.classList.toggle('h-gate',v.gate<=30);
-        root.classList.toggle('h-impact',v.time-v.coreHit<1);
-        root.classList.toggle('h-low',p.hp<=30);
-        root.classList.toggle('h-empty',!gun.melee&&p.ammo<=gun.mag*.2);
-        root.classList.toggle('h-melee',!!gun.melee);
+        const attack=coreUnderAttack(v),boss=v.boss;
+        root.classList.toggle('h-impact',attack);
+        show(ui.coreAlert,attack);
+        root.classList.toggle('h-boss',!!boss);
+        show(ui.boss,boss);
+        if(boss){
+            const entering=v.time-boss.at<4;
+            ui.boss.classList.toggle('incoming',entering);
+            text(ui.bossTag,entering?'BOSS 来袭':'BOSS');
+            text(ui.bossName,SPECIAL[boss.kind]);
+            text(ui.bossReadout,entering?FRONTS[boss.front]:Math.ceil(boss.hp)+' / '+boss.maxHp);
+            gauge(ui.bossHp,boss.hp/boss.maxHp);
+        }
+        const maxHp=trainingValue(p,'health');
+        root.classList.toggle('h-low',p.hp<=maxHp*.3);
+        root.classList.toggle('h-empty',!!gun&&!gun.melee&&p.ammo<=gun.mag*.2);
+        root.classList.toggle('h-melee',!gun||!!gun.melee);
         text(ui.wave,pad(v.wave));
         text(ui.front,FRONTS[v.front]);
         text(ui.phase,(v.xl?'巨潮':v.surge?'千人潮':'尸潮')+(prep?'将至':'来袭'));
         text(ui.timer,prep?pad(Math.floor(sec/60))+':'+pad(sec%60):Math.max(0,v.quota-v.sent)+v.alive);
         text(ui.caption,prep?'准备时间':'本波剩余');
-        text(ui.gate,Math.ceil(v.gate)+'%');
+        text(ui.gate,corePercent(v.gate)+'%');
         gauge(ui.gatehp,v.gate/100);
         text(ui.bank,v.guard>0?'×'+v.guard:Math.floor(v.bank)+'%');
         const task=v.task;
@@ -290,38 +339,45 @@ function createHUD(root,world){
             text(row.status,mate.down>0?'求援 '+Math.ceil(mate.down)+'s':
                 mate.respawn>0?'复活 '+Math.ceil(mate.respawn)+'s':
                 prep&&mate.ready?'就绪':Math.round(Math.hypot(mate.x-p.x,mate.z-p.z,mate.y-p.y))+'m');
-            gauge(row.bar,mate.hp/100);
+            gauge(row.bar,mate.hp/trainingValue(mate,'health'));
         }
         while(m<mates.length)show(mates[m++].el,false);
         text(ui.role,role.name);
         text(ui.who,p.name);
         text(ui.kills,p.kills);
         text(ui.hp,Math.ceil(p.hp));
-        gauge(ui.health,p.hp/100);
-        gauge(ui.armor,p.shield/100);
-        text(ui.shield,p.shield>0?'+'+Math.ceil(p.shield):'');
+        text(ui.maxHp,'/ '+maxHp);
+        gauge(ui.health,p.hp/maxHp);
+        gauge(ui.barrier,p.shield>0?p.shield/p.shieldMax:0);
+        text(ui.armor,'护甲 '+trainingValue(p,'armor')+'%');
+        text(ui.shield,p.shield>0?'盾 +'+Math.ceil(p.shield):'');
         abilities(p,role);
         text(ui.med,p.med);
         text(ui.cash,p.cash);
-        text(ui.gun,gunName(p,p.gun));
-        text(ui.slot,p.gun===SIDEARM?'2':'1');
-        const reload=gun.mag===1?'装填':'换弹';
-        text(ui.weaponKey,gun.melee?'2':'R');
-        text(ui.weaponAction,gun.melee?'副手':reload);
-        const action=gun.melee?'攻击':'开火';
+        text(ui.gun,gun?gunName(p,true):'空手');
+        text(ui.slot,p.slot?'2 副':'1 主');
+        const other=weaponSlot(p,1-p.slot);
+        text(ui.stowed,(p.slot?'1 主　':'2 副　')+gunName(other,true));
+        const reload=gun?.mag===1?'装填':'换弹';
+        text(ui.weaponKey,!gun||gun.melee?'M':'R');
+        text(ui.weaponAction,!gun||gun.melee?'地图':reload);
+        const action=gun?.melee?'攻击':'开火';
         if(touch.matches&&attackButton.textContent!==action){
             text(attackButton,action);
             attackButton.setAttribute('aria-label',action);
         }
-        show(ui.reload,!gun.melee&&(p.reload>0||p.ammo<=0));
-        if(gun.melee){
+        show(ui.reload,gun&&!gun.melee&&(p.reload>0||p.ammo<=0));
+        if(!gun){
+            text(ui.mode,'V　快速近战');text(ui.reach,'');
+        }else if(gun.melee){
             text(ui.mode,meleeInput(gun,touch.matches));
             text(ui.reach,gun.range+' m');
         }else{
             text(ui.ammo,pad(p.ammo));
-            text(ui.stock,p.stock);
+            text(ui.stock,reserve(p));
+            text(ui.caliber,AMMO[gun.ammoType].name);
             gauge(ui.shots,p.ammo/gun.mag);
-            text(ui.reloadtext,p.reload>0?reload+'中':p.stock>0?(touch.matches?'':'R　')+reload:'弹药耗尽　切换武器');
+            text(ui.reloadtext,p.reload>0?reload+'中':reserve(p)>0?(touch.matches?'':'R　')+reload:'弹药耗尽　切换武器');
             gauge(ui.reloadbar,p.reload>0?1-p.reload/gun.reload:0);
         }
         show(ui.rescue,p.hp<=0);
@@ -333,7 +389,7 @@ function createHUD(root,world){
         show(ui.buy,p.shop&&!p.interact);
         if(p.interact){
             const parts=p.interact.match(/^(按住|长按|按)?\s*([A-Z])\s*(.+)$/);
-            text(ui.hold,touch.matches?'按住交互':parts?.[1]||'');
+            text(ui.hold,touch.matches?(p.pickup?'交互':'按住交互'):parts?.[1]||'');
             text(ui.key,parts?.[2]||'F');
             text(ui.useText,parts?.[3]||p.interact);
             gauge(ui.using,p.progress);
@@ -362,7 +418,7 @@ function createHUD(root,world){
         if(enemy>=0){
             ui.flank.style.transform='rotate('+angle+'rad)';
             ui.warning.style.transform='rotate('+(-angle)+'rad)';
-            text(ui.warning,enemy?SPECIAL[enemy]:'');
+            text(ui.warning,isSpecial(enemy)?SPECIAL[enemy]:'');
         }
         let used=0;
         const gap=Math.min(112,w*.25);
@@ -435,9 +491,9 @@ function createHUD(root,world){
         ui.hit.className='hit'+(fatal?' fatal':'')+(head?' head':'')+(count>1?' multi':'');
         ui.hit.style.setProperty('--arm',arm+(fatal?2:head?1:0)+'px');
     }
-    let lastTime=-1,lastPlayer,noticeUntil=0,chainUntil=0,chain=0,wounded=0,fromX,fromZ;
+    let lastTime=-1,lastPlayer,noticeUntil=0,chainUntil=0,chain=0,bounty=0,wounded=0,fromX,fromZ;
     let castUntil=0,castLength;
-    function feedback(v,p,events,ads){
+    function feedback(v,p,events,ads,gun){
         const now=v.time;
         if(now<lastTime||lastPlayer!==p.id){
             noticeUntil=chainUntil=wounded=chain=castUntil=0;
@@ -460,8 +516,9 @@ function createHUD(root,world){
                 }
             }else if(e.type==='kill'){
                 chain=now<chainUntil?chain+1:1;
+                bounty=(chain>1?bounty:0)+e.reward;
                 chainUntil=now+1.7;
-                text(ui.streak,(e.head?'精准击杀':e.kind?SPECIAL[e.kind]:'击杀')+(chain>1?' ×'+chain:''));
+                text(ui.streak,(e.head?'精准击杀':isSpecial(e.kind)?SPECIAL[e.kind]:'击杀')+(chain>1?' ×'+chain:'')+(bounty?'　物资 +'+bounty:''));
             }else if((e.type==='shot'&&(e.impacts?.length||e.splash))||(e.type==='melee'&&e.hit)){
                 strike(e,now);
             }
@@ -477,21 +534,21 @@ function createHUD(root,world){
             ui.hit.style.scale=reduced.matches?'1':(1+hitKick*Math.max(0,1-age*2.6)**2+age*age*.22).toFixed(3);
         }
         const hurt=Math.max(0,(wounded-now)/.65);
-        ui.flash.style.opacity=Math.min(1,hurt+(p.hp<30?.38:0));
+        ui.flash.style.opacity=Math.min(1,hurt+(root.classList.contains('h-low')?.38:0));
         ui.wound.style.opacity=Math.min(1,hurt*2);
         if(hurt){
             const angle=Math.atan2(fromX-p.x,p.z-fromZ)+p.yaw;
             ui.wound.style.transform='rotate('+angle+'rad)';
         }
-        const gun=GUNS[p.gun];
-        const gap=gun.melee?(gun.auto?7:12):5+(1-ads)*(.52*Math.hypot(p.vx,p.vz)+gun.spread*230+4)+(p.bloom||0)*13;
+        const gap=!gun?10:gun.melee?(gun.auto?7:12):5+(1-ads)*(.52*Math.hypot(p.vx,p.vz)+gun.spread*230+4)+(p.bloom||0)*13;
         ui.cross.style.setProperty('--gap',gap.toFixed(1)+'px');
     }
     return function draw(v,p,events,ads,dt,stats){
-        updateStatus(v,p,ads);
+        const gun=weaponConfig(p);
+        updateStatus(v,p,ads,gun);
         radar(v,p,stats.actors);
         directions(v,p,ads,stats);
-        feedback(v,p,events,ads);
+        feedback(v,p,events,ads,gun);
         text(ui.fps,stats.fps||'–');
         show(ui.stats,stats.show);
         if(stats.show){

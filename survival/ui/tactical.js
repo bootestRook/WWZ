@@ -39,12 +39,29 @@ function cityPlan(world,broken) {
     return paths;
 }
 
+// Shared warning marks stay upright on the rotating radar and the street map.
+function eliteContact(c,x,y){
+    c.beginPath();c.arc(x,y,2.8,0,Math.PI*2);
+    c.fillStyle='#ed3939';c.fill();
+    c.strokeStyle='#ffead2';c.lineWidth=1.25;c.stroke();
+}
+function bossContact(c,x,y){
+    c.save();c.translate(x,y);
+    c.beginPath();c.moveTo(0,-9);c.lineTo(8,-5);c.lineTo(8,4);
+    c.lineTo(0,10);c.lineTo(-8,4);c.lineTo(-8,-5);c.closePath();
+    c.strokeStyle='#091620';c.lineWidth=4;c.stroke();
+    c.fillStyle='#cf153b';c.fill();
+    c.strokeStyle='#ffb5bf';c.lineWidth=1.5;c.stroke();
+    c.fillStyle='#fff';c.fillRect(-1.4,-5,2.8,6.5);c.fillRect(-1.4,3,2.8,2.5);
+    c.restore();
+}
+
 // Top-down floor sections and live contacts share world metres. No map action
 // feeds back into movement. North is -Z and all button targets change the view.
 function createTactical(root, world, close) {
     root.hidden = true;
     const colors = {self:'#74f3cf', friend:'#b7d8ff', hot:'#ff7560', alert:'#ffbb55',
-        shop:'#ffe79c', core:'#ffbb55', defence:'#a4cbfa'};
+        shop:'#ffe79c', core:'#ffbb55', defence:'#a4cbfa',elite:'#ed3939',boss:'#cf153b'};
     const areas = [[0,-77],[-68,-8],[67,-24],[0,-51]];
     root.innerHTML = `
       <header><strong><b>07</b>战术地图</strong>
@@ -59,7 +76,7 @@ function createTactical(root, world, close) {
           <button aria-label="定位自己"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 1v5m0 12v5M1 12h5m12 0h5"/></svg></button>
           <button aria-label="放大">+</button><button aria-label="缩小">−</button>
         </div>
-        <div class="t-key">${[['self','我'],['friend','队友'],['core','核心'],['hot','尸群'],['shop','物资站'],['defence','工事']]
+        <div class="t-key">${[['self','我'],['friend','队友'],['core','核心'],['hot','尸群'],['elite','精英'],['boss','BOSS'],['shop','物资站'],['defence','工事']]
              .map(([k,label])=>`<span style="--t-color:${colors[k]}"><i class="t-${k}"></i>${label}</span>`).join('')}</div>
       </section>
       <footer><button>全城</button><button>客运站</button>${FRONTS.map((n,i)=>
@@ -166,8 +183,10 @@ function createTactical(root, world, close) {
     }
     function draw(actors){
         const {phase,wave,left,alive,gate,players,items}=state;
-        const text=phase==='prep'?'整备 '+Math.ceil(left)+' s':'在场 '+(alive+state.roaming+state.pursuing);
-        const hud=['第 '+wave+' 波',FRONTS[front],text];
+        const attack=coreUnderAttack(state),entering=state.boss&&state.time-state.boss.at<4;
+        const text=attack?'核心受袭 '+corePercent(gate)+'%':phase==='prep'?'整备 '+Math.ceil(left)+' s':'在场 '+(alive+state.roaming+state.pursuing);
+        const hud=['第 '+wave+' 波',entering?'BOSS 来袭':FRONTS[front],text];
+        status.classList.toggle('t-impact',attack);
         hud.forEach((s,i)=>{if(status.children[i].textContent!==s)status.children[i].textContent=s;});
         c.clearRect(0,0,width,height);
         const compact=width<650||height<440;
@@ -190,18 +209,29 @@ function createTactical(root, world, close) {
         }
         const core=items.find(o=>o.type==='core');
         if(core)approach(core);
+        const elites=[];
+        let boss;
+        c.fillStyle='#fa5546';
         for(let i=0;actors&&i<actors.length;i+=10){
             if(!actors[i+6]||(actors[i+2]<-2.5)!==below)continue;
             const u=X(actors[i+1]),v=Z(actors[i+3]);
             if(!seen(u,v))continue;
-            c.fillStyle=actors[i+5]?'#ffded4':'#fa5546';
-            const r=actors[i+5]?3:2;
-            c.fillRect(u-r,v-r,2*r,2*r);
+            const kind=actors[i+5];
+            if(isBoss(kind))boss=[u,v,kind];
+            else if(isElite(kind))elites.push(u,v);
+            else c.fillRect(u-2,v-2,4,4);
         }
+        for(let i=0;i<elites.length;i+=2)eliteContact(c,elites[i],elites[i+1]);
         const team=[...players.filter(q=>q.id!==position.id),position];
         for(const q of team){
             occupied.push([X(q.x),Z(q.z),13,13]);
             if(q.mark&&sameLevel(q.mark))occupied.push([X(q.mark.x),Z(q.mark.z),11,11]);
+        }
+        if(boss){
+            const [u,v,kind]=boss;
+            bossContact(c,u,v);
+            occupied.push([u,v,11,11]);
+            label(u,v,'BOSS '+SPECIAL[kind],'#ff9faf',[[0,-28],[0,28],[68,0],[-68,0],[0,-54],[0,54]]);
         }
         if(core&&!below&&seen(X(core.x),Z(core.z))){
             // If defenders surround the unit, use a short leader instead of
@@ -221,7 +251,7 @@ function createTactical(root, world, close) {
             c.fillStyle=colors.core;c.fillRect(-2,-2,4,4);
             c.restore();
             occupied.push([u,v,14,14]);
-            label(u,v,'核心 '+Math.ceil(gate)+'%',gate<=30?colors.hot:colors.core,
+            label(u,v,'核心 '+corePercent(gate)+'%',attack||gate<=30?colors.hot:colors.core,
                 [[0,30],[0,-30],[62,0],[-62,0],[54,-30],[-54,-30],[54,30],[-54,30]]);
         }
         // Only permanent stations and deployed defences appear on the map.

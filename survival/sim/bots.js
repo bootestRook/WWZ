@@ -299,7 +299,7 @@ function createBots(s) {
             if (e.hp<=0) continue;
             const d2=(e.x-p.x)**2+(e.y-p.y)**2+(e.z-p.z)**2;
             if (d2<9) t.close++;
-            let score=d2*(e.kind?.55:1);
+            let score=d2*(isBoss(e.kind)?.3:isElite(e.kind)?.55:1);
             // Keep tracking a moving target instead of alternating every
             // scan. Wind-ups and attacks on a teammate take precedence.
             if (e===t.target) score*=.65;
@@ -344,9 +344,12 @@ function createBots(s) {
                 return v.players.some(q=>q.down>0 || (q.hp>0 && q.hp<48));
             }
             case 2: return v.players.some(q=>{
-                const gun=GUNS[q.primary].melee ? SIDEARM : q.primary;
-                return q.hp>0 && (q.gun===gun ? q.ammo+q.stock : q.otherAmmo+q.otherStock)
-                    <GUNS[gun].stock*(q.bot ? .2 : .35);
+                if (q.hp<=0) return false;
+                for (let slot=0;slot<2;slot++) {
+                    const {gun,ammo}=weaponSlot(q,slot);
+                    if (gun>=0 && ammo+reserve(q,gun)<GUNS[gun].stock*(q.bot ? .2 : .35)) return true;
+                }
+                return false;
             });
             case 3: return v.gate<=80 || v.items.some(a=>a.hp>0 && a.hp<a.maxHp*.35);
             case 4: return t.target && t.pressure>=9 && range<26;
@@ -393,26 +396,26 @@ function createBots(s) {
         else if (think && !p.skill && (p.role!==4 || lined) && ability(p,t,range)) actions.push('skill');
         if (input.use) return input;
         if (think && p.hp<35 && p.med && !actions.length) actions.push('med');
-        // Draw a melee primary before contact. Allow some distance on the
-        // way out so a moving enemy cannot lock the bot in a swap loop.
-        const primary=GUNS[p.primary];
-        if (primary.melee) {
-            const sidearm=p.gun===SIDEARM;
-            const dry=sidearm ? !p.ammo&&!p.stock : !p.otherAmmo&&!p.otherStock;
-            if (!enemy || dry || range<=primary.range+(sidearm ? .7 : 1.5)) {
-                if (sidearm) actions.push('primary');
-                input.fire=!!lined && range<=primary.range;
-                return input;
-            }
-            if (!sidearm) {
-                actions.push('secondary');
-                return input;
-            }
-        } else if (p.otherAmmo || p.otherStock) {
-            if (p.gun===SIDEARM) actions.push('primary');
-            else if (!p.ammo && !p.stock && !actions.includes('skill')) actions.push('secondary');
+        const held=weaponConfig(p), other=p.slot ? p.primary : p.secondary;
+        if (!held) {
+            if (lined && range<=2.1) actions.push('melee');
+            return input;
         }
-        if (think && !enemy && p.ammo<GUNS[p.gun].mag*.45 && p.stock && !p.reload) actions.push('reload');
+        // On takeover either slot can hold a melee weapon. Keep it out a
+        // little longer on retreat so a moving enemy cannot force a swap loop.
+        if (held.melee || GUNS[other]?.melee) {
+            const drawn=!!held.melee, melee=drawn ? held : weaponConfig(weaponSlot(p,1-p.slot));
+            const loaded=drawn ? p.otherAmmo || reserve(p,other) : p.ammo || reserve(p);
+            const close=!enemy || !loaded || range<=melee.range+(drawn ? 1.5 : .7);
+            if (close!==drawn) actions.push('swap');
+            if (close || drawn) {
+                input.fire=close && !!lined && range<=melee.range;
+                return input;
+            }
+        } else if (p.otherAmmo || reserve(p,other)) {
+            if (p.slot || (!p.ammo && !reserve(p) && !actions.includes('skill'))) actions.push('swap');
+        }
+        if (think && !enemy && p.ammo<held.mag*.45 && reserve(p) && !p.reload) actions.push('reload');
         // Fire from the hip while following. Aiming between bursts would
         // cancel sprint, even for a passing glimpse of a distant patrol.
         const following=input.run && t.follow;

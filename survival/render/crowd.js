@@ -5,12 +5,32 @@ function createBattleDraw(device,view,lighting){
     const runFrames=16, idle=16, strike=17, climb=18, vault=20, death=21;
     const land=29, stagger=30, support=31, special=32;
     const base=createInfectedMeshes().map(pose=>Array.from({length:runFrames},(_,i)=>pose(i/runFrames)));
-    // Three street outfits, then one mesh per special. The final slot is
-    // the wounded shield carrier. It shares the same skeleton and gait.
-    const brokenShield=10;
-    const styles=[0,1,2,2,1,2,1,0,2,2,2];
-    const jerseys=['','','','#ab6929','#26303c','#66372d','#545f39','#5d4149',
-        '#50342c','#354247','#354247'];
+    // Ten street types share three gaits and the same draw calls. The first
+    // three slots are also used by the pre-match street preview.
+    const outfits=[{style:0},{style:1},{style:2}],skinByKind=[],dye=[];
+    for(const [kind,style,tint] of [
+        [0,0,'#c6b798'],[8,1,'#98c9c1'],[9,2,'#baa39b'],[10,1,'#8795cb'],
+        [11,2,'#568392'],[12,1,'#dace82'],[13,2,'#e16f63'],[14,0,'#8ca3b8'],
+        [15,0,'#967276'],[16,2,'#bad456']
+    ]){
+        skinByKind[kind]=style;
+        dye[kind]=packed(tint);
+    }
+    const patrolTints=['#889eb8','#bd9d8b','#87afad','#b6afa1','#bfb9b6','#aca09e','#c6b798','#8a8b8c'].map(packed);
+    // Special silhouettes keep their own attachments, body width and clips.
+    for(const [kind,style,shirt,width] of [
+        [1,2,'#ab6929',1],[2,1,'#26303c',.89],[3,2,'#66372d',1.3],
+        [4,1,'#545f39',1],[5,0,'#5d4149',.92],[6,2,'#50342c',1],[7,2,'#354247',1.15],
+        [17,2,'#815025',1.17],[18,2,'#752c38',.88],[19,2,'#4a5926',1.05],
+        [20,2,'#542622',1.31],[21,2,'#3b492e',1.14],[22,2,'#482933',1.12],
+        [23,2,'#24344b',.93],[24,2,'#27343d',1.35]
+    ]){
+        skinByKind[kind]=outfits.length;
+        dye[kind]=0xd1d1d1;
+        outfits.push({kind,style,shirt,width});
+    }
+    const brokenShield=outfits.length;
+    outfits.push(outfits[skinByKind[7]]);
     const rigs=base.map(poses=>poses[0].rig);
     function center(v,index,n){
         let x=0,y=0,z=0;
@@ -68,6 +88,13 @@ function createBattleDraw(device,view,lighting){
         {pitch:.64,sink:.134,arms:[-.45,-2.42,-.66,-2.46],spread:.074,inward:.16},
         {pitch:-.129,arms:[-1.4,-2.24,-1.16,-2.17],spread:.21,inward:-.084}
     ];
+    // Both hands clear the shoulders on the wind-up. The hips drop just
+    // before contact, so the forearm weights strike together at release.
+    const slam=[
+        {pitch:.58,sink:.125,arms:[-.87,-2.23,-.74,-2.27],spread:.14},
+        {pitch:-.139,arms:[-2.62,-3.17,-2.55,-3.21],spread:.091},
+        {pitch:1.08,sink:.37,arms:[-.28,-.018,-.12,-.035],spread:.073,twist:-.114}
+    ];
     const leap=[
         {pitch:.86,sink:.293,arms:[.74,-.65,.92,-.48],spread:.118},
         {pitch:1.01,arms:[-2.07,-2.16,-1.77,-2.21],spread:.107,air:true}
@@ -88,7 +115,7 @@ function createBattleDraw(device,view,lighting){
         return {pitch,sink,look,step,twist:.079*cos(PI*step/4)};
     });
     // Append only the clips each variant can play to its own vertex block.
-    const moves=[crawl,call,leap,charge,spit,[],call,[]];
+    const moves=[[],call,leap,charge,spit,[],call,[]];
     function placeFoot(v,boot,end,ankle,foot){
         const toe=boot.start*3,heel=toe+3*boot.n/2;
         const angle=atan2(v[heel+1]-v[toe+1],v[heel+2]-v[toe+2]);
@@ -416,11 +443,151 @@ function createBattleDraw(device,view,lighting){
                     ([u,r],x,z)=>chest(cx+x*r+rx*u,cy+.81*r*z+ry*u*u,cz+rz*u),
                     ['#412429','#704039','#6a706b','#a6a894','#d1c09f']);
             }
+        }else if(kind===17||kind===24){
+            // A hammer of riveted rings follows each forearm. The anchor's
+            // flukes turn with the wrists, not the centre of the chest.
+            const heavy=kind===24;
+            for(const side of [-1,1]){
+                const arm=pairs[side<0?0:1][2],cuff=anchor(arm,13);
+                const size=heavy?1.38:1;
+                shell(12,[[-.15,.052],[-.116,.087],[-.073,.089],[-.064,.074],
+                    [-.006,.082],[.005,.114],[.029,.118],[.176,.118],[.189,.124],[.232,.096],[.249,.081]],
+                    ([y,r],x,z,j,k)=>cuff(size*r*x,y-.015*max(0,1-j*.13)*sin(2.32*k),size*r*z),
+                    heavy?['#573031','#77888c','#b8c2b6','#29353b','#1d2429','#e8bd61','#344653','#756039','#403933','#242b2f']:
+                        ['#352722','#7e5238','#db914c','#423736','#211f20','#f5b557','#87512a','#4a3932']);
+                if(!heavy)continue;
+                shell(8,[[0,.089],[.27,.078],[.53,.056],[.72,.064],[.81,.072],[1,.008]],
+                    ([u,r],x,z)=>cuff(side*(.063+.211*u+r*x),.089+.103*sin(PI*u)-.179*u,.9*r*z),
+                    ['#342826','#425058','#64513e','#91a5a6','#bdbca0']);
+                const pad=anchor(arm,3);
+                for(let j=0;j<2;j++){
+                    shell(10,[[-.097,.081],[-.066,.123],[.014,.15],[.047,.165],[.062,.164],[.092,.142]],
+                        ([y,r],x,z,row,k)=>pad(.034*side+r*x,y+.112*j-.057*side*x+.016*sin(k*2.39),.97*r*z),
+                        ['#58666b','#303e49','#3b4954',j?'#75868a':'#dca24d','#202b34']);
+                }
+            }
+            shell(12,[[-.097,.066],[-.057,.108],[-.032,.116],[-.008,.112],[.007,.125],
+                [.029,.126],[.066,.113],[.116,.092],[.137,.054]],
+                ([y,r],x,z)=>face(r*x,y+.024*x*x,1.23*r*z-.013),
+                ['#332627','#513733','#dc7832','#241f20','#84705a','#404750','#2f373d','#514842']);
+            if(heavy)for(let k=-2;k<=2;k++){
+                shell(6,[[-.121,.007],[-.09,.013],[-.053,.014],[-.035,.007]],
+                    ([y,r],x,z)=>face(.028*k+r*x,y+.009*k*k,-.15+.007*k*k+.45*r*z),
+                    ['#54382e','#9e8e71','#4a3b31'],true);
+            }
+        }else if(kind===18||kind===23){
+            // Hooked bone blades emerge from the sleeve at the wrist. The
+            // larger hunter carries a pair of swept fins above each scapula.
+            const shadow=kind===23;
+            const ridge=shadow?['#232332','#24394c','#3d687a','#93b7ba','#d4e6d8']:
+                ['#3e2124','#672d31','#a54337','#d29775','#dcc49a'];
+            for(const side of [-1,1]){
+                const hand=anchor(pairs[side<0?0:1][2],15);
+                for(const k of [-1,0,1]){
+                    const reach=(shadow?.389:.32)-.047*k*k;
+                    shell(6,[[0,.032],[.25,.04],[.47,.032],[.72,.024],[.89,.014],[1,.002]],
+                        ([u,r],x,z)=>hand(side*(.032+.086*sin(PI*u)+r*x),
+                            -.06+reach*u,.038*k*(1+.81*u)+r*z+.075*u*u),ridge);
+                }
+                for(let j=0;j<(shadow?3:1);j++){
+                    const root=shadow?chest:face;
+                    shell(8,[[0,.086],[.22,.094],[.49,.072],[.68,.049],[.89,.022],[1,.003]],
+                        ([u,r],x,z,t,k)=>root(side*((shadow?.18:.071)+r*x*.58+(shadow?.209+.036*j:.023)*u),
+                            .027+u*(shadow?.53-.194*j:.181)+r*z+.14*r*sin(k*4.77+t),
+                            .03+u*(shadow?.27:.21)+u*u*.085+r*z*.41),ridge);
+                }
+            }
+            for(const side of [-1,1]){
+                shell(10,[[.051,.049],[.091,.067],[.123,.054],[.138,.048],[.147,.028],[.15,.019]],
+                    ([d,r],x,z)=>face(side*(.047+r*x),-.014+.58*r*z+.032*x,-d+.028*x),
+                    ['#332832','#1c1d25',ridge[2],'#20222b',shadow?'#a6e6fb':'#ff8961']);
+                if(shadow)shell(8,[[0,.063],[.18,.087],[.4,.071],[.75,.034],[1,.002]],
+                    ([u,r],x,z)=>face(side*(.047+r*x+.065*u),.046+.202*u+r*z,.014+.227*u+.045*z),ridge);
+            }
+        }else if(kind===19||kind===21){
+            // The carrier has a distended throat. On the matriarch the
+            // colony arches across both shoulders, with one dominant bloom.
+            const mother=kind===21;
+            const sacs=mother?[
+                [-.196,.155,.106,.213],[.209,.086,.054,.149],[.063,.157,.141,.151],
+                [-.327,.032,.041,.116],[-.119,.336,.071,.123],[.084,-.091,-.131,.113],
+                [.253,.188,.016,.075],[-.115,.051,-.112,.103],[-.338,.253,.058,.073],
+                [.157,.025,-.089,.067],[.067,-.219,.116,.103]
+            ]:[
+                [.132,.121,.114,.142],[.211,.013,.025,.086],
+                [-.069,.035,-.106,.1],[-.131,-.069,-.087,.064],[-.101,.021,.103,.123]
+            ];
+            for(const [i,[cx,cy,cz,r]] of sacs.entries()){
+                shell(9,[[-1,.28],[-.71,.73],[-.28,.96],[.21,.992],[.69,.73],[.9,.41],[1,.24]],
+                    ([u,w],x,z,j,k)=>{
+                        const q=r*w*(1+.145*sin(2.1*k+.57*j+i));
+                        return chest(cx+q*x+.16*r*u,cy+1.17*r*u+.29*q*sin(2.9*k+i),cz+q*z);
+                    },i%3===1?['#2e3122','#33442a','#426438','#818735','#b8b94b','#7e6133']:
+                        ['#462722','#394925','#577531','#99a348','#e6cf57','#845a25']);
+            }
+            shell(12,[[-.222,.058],[-.167,.096],[-.112,.124],[-.055,.117],[-.045,.101],[-.018,.078]],
+                ([y,r],x,z,j,k)=>face(x*r,y+.038*x+.012*sin(k*2.71),z*r-.051+.27*y),
+                ['#493627','#798533','#babd31','#f5d44d','#765a2a']);
+            if(mother)for(const [cx,cy,cz,r] of sacs.slice(0,6)){
+                shell(6,[[0,.019],[.25,.028],[.54,.019],[.82,.021],[1,.004]],
+                    ([u,w],x,z)=>chest(cx+r*(u-.52)+x*w,cy+r*(1.18*sin(PI*u)-.37*u),cz-r*(.786-.29*u)+w*z),
+                    ['#602726','#835537','#784121','#572321'],true);
+            }
+        }else if(kind===20){
+            // A plough of red-black plate and ivory tusks braces the charge.
+            for(const side of [-1,1]){
+                const pad=anchor(pairs[side<0?0:1][2],3);
+                shell(14,[[-.166,.06],[-.147,.129],[-.077,.164],[.013,.176],[.039,.174],
+                    [.048,.162],[.113,.135],[.127,.093]],
+                    ([y,r],x,z,j,k)=>pad(.02*side+.96*r*x,y-side*x*.052+.016*sin(k*3.191+j*.82),z*r),
+                    ['#9c6950','#4c3229','#753126','#cb4928','#f88f3e','#402a25','#302622']);
+                for(let j=0;j<2;j++){
+                    shell(8,[[0,.077],[.21,.082],[.47,.062],[.71,.043],[.86,.025],[1,.003]],
+                        ([u,r],x,z)=>pad(side*(.027+.166*u+r*x),-.092-.19*u*u-.018*j,
+                            (.077-.139*j)+(.29-.11*j)*u+r*z),
+                        ['#542523','#8d4831','#bc8a60','#dcc094','#f6dcad']);
+                }
+                shell(8,[[0,.046],[.26,.047],[.56,.038],[.83,.022],[1,.002]],
+                    ([u,r],x,z)=>face(side*(.077+.048*u+r*x),-.113+.232*u,-.097-.202*u+.053*u*u+r*z),
+                    ['#702d22','#b37c4f','#e5ba8b','#eed1ae']);
+            }
+            shell(16,[[-.151,.068],[-.115,.122],[-.073,.107],[-.027,.104],[-.016,.12],[.003,.122],[.012,.139],
+                [.079,.121],[.105,.114],[.135,.075],[.142,.052]],
+                ([y,r],x,z,j,k)=>face(r*x,y+.056*x*x+.006*sin(k*4.5+j*.7),z*r*1.26-.032),
+                ['#572821','#392521','#241d1d','#973221','#ff7337','#311f1b','#8b3224','#51251f','#8d4736','#592a24']);
+            shell(12,[[-.345,.111],[-.324,.171],[-.17,.191],[-.133,.209],[-.029,.203],[.025,.106]],
+                ([y,r],x,z)=>chest(x*r,y+.093*x*x,-.091+z*r*.81),
+                ['#322020','#612724','#d86631','#783729','#3d2421']);
+            for(let j=-1;j<=1;j++){
+                shell(8,[[-.073,.024],[0,.043],[.073,.045],[.121,.024],[.165,.007]],
+                    ([y,r],x,z)=>face(.038*j+r*x*.72,y-.044*j*j,-.197+.113*(y+.073)*3.9+r*z),
+                    ['#342222','#8d4531','#ae6546','#7a3828']);
+            }
+        }else if(kind===22){
+            // Split brass bells sweep into a fan behind the head. The dark
+            // throat inside each flared lip stays visible at street distance.
+            for(let j=-3;j<=3;j++){
+                const a=j*.406,h=.553-.028*abs(j)+.047*sin(4.35*j);
+                shell(8,[[0,.061],[.42,.042],[.75,.055],[.9,.079],[.98,.102],[1,.098],[.93,.077],[.79,.023]],
+                    ([u,r],x,z,t,k)=>{
+                        const reach=h*u+.17*z*r+.019*sin(k*2.9+j)*u;
+                        return chest(sin(a)*reach+cos(a)*x*r,.029+cos(a)*reach-sin(a)*x*r+.76*z*r,
+                            .112+.083*u-.192*u*u*u+.68*r*z);
+                    },['#4e2027','#762e33','#a85139','#d48549','#f8c680','#843321','#35151e']);
+            }
+            shell(14,[[.036,.078],[.104,.054],[.157,.063],[.182,.079],[.206,.084],[.171,.063],[.151,.052],[.125,.039]],
+                ([d,r],x,z,j,k)=>face(r*x,-.082+1.19*r*z,-d+.023*sin(k*1.8)+.009*x),
+                ['#382127','#563037','#993731','#ecaa59','#a44c34','#542229','#2e1420']);
+            for(let j=-2;j<=2;j++){
+                shell(7,[[0,.032],[.26,.039],[.61,.024],[.87,.014],[1,.003]],
+                    ([u,r],x,z)=>chest(j*(.072-.029*u)+r*x,.025-u*(.366-.05*j*j),-.118-.057*u+.072*j*j*.24+r*z),
+                    ['#48202b','#703533','#b67844','#e3ae75']);
+            }
         }
     }
 
     function bake(index,frame,pose){
-        const style=styles[index],kind=index===brokenShield?7:max(0,index-2),body=rigs[style];
+        const {style,kind,shirt,width}=outfits[index],body=rigs[style];
         const ref=base[style][frame<runFrames?frame:pose?.stride??3];
         const mesh={v:ref.v.slice(),i:kind?ref.i.slice():ref.i,c:kind?ref.c.slice():ref.c},v=mesh.v;
         const turn=style===1?1:-1;
@@ -430,7 +597,7 @@ function createBattleDraw(device,view,lighting){
             // A heavy runner carries the foot lower on the forward swing.
             // Rotate about each hip, keeping both bone lengths and the sole
             // at its original contact point on planted frames.
-            if(kind>=6 && frame<runFrames){
+            if((width>1 || kind===6) && frame<runFrames){
                 for(const [leg,boot,arm] of body.pairs){
                     const hip=ring(v,leg,1),knee=ring(v,leg,7);
                     const lower=max(0,(knee[1]-.549)*1.95);
@@ -443,8 +610,8 @@ function createBattleDraw(device,view,lighting){
                 // the darker streak under the collar follow the posed cloth.
                 const {jacket}=body;
                 for(let j=0;j<mesh.c.length;j++){
-                    const vertex=mesh.i[j*3],shirt=mesh.c[j]===fabric;
-                    if(shirt)mesh.c[j]=jerseys[index];
+                    const vertex=mesh.i[j*3];
+                    if(mesh.c[j]===fabric)mesh.c[j]=shirt;
                     if(vertex<jacket.start||vertex>=jacket.end)continue;
                     const uv=(vertex-jacket.start)/jacket.n,row=Math.floor(uv);
                     const a=(uv-row)*2*PI,rag=sin(a*7+kind)+.62*sin(a*13+row*.37);
@@ -482,7 +649,6 @@ function createBattleDraw(device,view,lighting){
                     v[i+2]+=growth*(v[i+2]-z);
                 }
             }
-            const width=kind===2?.89:kind===3?1.3:kind===5?.92:kind===7?1.15:1;
             if(width!==1)for(let i=0;i<v.length;i+=3)v[i]*=width;
         }
         if(fall){
@@ -504,16 +670,17 @@ function createBattleDraw(device,view,lighting){
         return mesh;
     }
     function* skins(){
-        for(const [index,style] of styles.entries()){
-            const extra=moves[min(7,max(0,index-2))];
+        for(const [index,{kind,style,shirt}] of outfits.entries()){
+            // Only kind 0 leaves a low crawlspace. Do not replicate its ten
+            // keys on the other two street rigs, which never play this clip.
+            const extra=index===0?crawl:kind===17||kind===24?slam:kind?moves[INFECTED[kind].skill]:[];
             const frames=Array.from({length:special+extra.length},(_,f)=>
                 bake(index,f,f<special?shared[f-land]:extra[f-special]));
-            yield {frames,style,base:base[style][0],shirt:jerseys[index]};
+            yield {frames,style,base:base[style][0],shirt};
         }
     }
     const batch=createInfectedBatch(device,view,lighting,skins());
     const {models}=batch,preview=createPreviewDraw(batch);
-    const palette=['#889eb8','#bd9d8b','#87afad','#b6afa1','#bfb9b6','#aca09e','#c6b798','#8a8b8c'].map(packed);
     // Per actor: ID, clock, XYZ, stride phase, pace, last action, yaw, LOD,
     // arm tuck, sine and cosine. Keep full clock precision on long runs.
     const history=new Float64Array(32768*13),fallen=[];
@@ -544,7 +711,7 @@ function createBattleDraw(device,view,lighting){
         // the near shoulder about the spine. The feet never leave their clip.
         const release=max(0,(u-.21)/.79);
         const shape=min(1,.55+u*3)*(1-release*release*(3-2*release));
-        const weight=shape*(kind===3?.72:1)*(zone===0?.53:1);
+        const weight=shape*(isBoss(kind)?.42:kind===3?.72:1)*(zone===0?.53:1);
         const side=(r.z-z)*r.dx-(r.x-x)*r.dz;
         const turn=r.twist*max(-1,min(1,side*4))*weight;
         const pitch=(s*r.dx+c*r.dz)*r.power*weight;
@@ -582,9 +749,10 @@ function createBattleDraw(device,view,lighting){
         for(const [id,r] of impacts)if(now-r.t>6)impacts.delete(id);
         while(fallen.length>192||fallen.length&&now-fallen[0].t>7)fallen.shift();
         function add(id,x,y,z,yaw,kind,scale,hit,attack,age,impact,hp){
-            const dead=age>=0,dx=x-cam.x,dy=y+.85-cam.y,dz=z-cam.z;
+            const dead=age>=0,dx=x-cam.x,dy=y+.85*scale-cam.y,dz=z-cam.z;
             const range=dx*dx+dy*dy+dz*dz;
             if(range>320*320||!visible(x,y+.81*scale,z,(dead?2:1.5)*scale,0))return;
+            const equipped=isSpecial(kind);
             const h=(id&32767)*13,seed=Math.imul(id,0x9e3779b9),hash=(seed^(seed>>>16))>>>0;
             if(history[h]!==id||!dead&&now-history[h+1]>.4){
                 history[h]=id;history[h+1]=now;
@@ -602,7 +770,7 @@ function createBattleDraw(device,view,lighting){
                     const cell=(Math.floor(x*.5)&31)+32*(Math.floor(z*.5)&31);
                     nextDensity[cell]++;
                     // Special outfits carry rigid arm attachments.
-                    const pinch=kind?0:min(1,max(0,(density[cell]-3)*.2));
+                    const pinch=equipped?0:min(1,max(0,(density[cell]-3)*.2));
                     history[h+10]+=min(1,dt*8)*(pinch-history[h+10]);
                 }else history[h+10]=0;
                 if(dt>0){
@@ -624,14 +792,16 @@ function createBattleDraw(device,view,lighting){
                 }
                 history[h+1]=now;history[h+2]=x;history[h+3]=y;history[h+4]=z;
             }
-            const style=kind===7&&(dead||hp<=v.infectedHp[7]*.55)?brokenShield:kind?kind+2:hash%3;
+            const style=kind===7&&(dead||hp<=v.infectedHp[7]*.55)?brokenShield:skinByKind[kind];
             const lodRange=range*(.94+.12*(hash&255)/255)/(scale*scale);
             // Separate enter/leave thresholds keep small camera movements
             // near a boundary from swapping silhouettes on every frame.
-            const prior=history[h+9],near=(kind?121:detail)*(prior===0?1.1:prior<0?1:.9);
-            const street=(kind?1225:729)*(prior===1?1.09:prior<0?1:.91);
-            const far=(kind?14400:4356)*(prior===3?.91:prior<0?1:1.09);
-            const lod=lodRange<near?0:lodRange<street?1:lodRange<far?2:3;
+            const prior=history[h+9],near=(equipped?121:detail)*(prior===0?1.1:prior<0?1:.9);
+            const street=(equipped?1225:729)*(prior===1?1.09:prior<0?1:.91);
+            const far=(equipped?14400:4356)*(prior===3?.91:prior<0?1:1.09);
+            // The last LOD drops attachments. Preserve the boss silhouette
+            // even at the opposite end of a long approach.
+            const lod=lodRange<near?0:lodRange<street?1:lodRange<far||isBoss(kind)?2:3;
             history[h+9]=lod;
             const mesh=models[style*4+lod],k=mesh.fill;
             if(k>=mesh.bin.length){
@@ -659,7 +829,7 @@ function createBattleDraw(device,view,lighting){
             const held=dead?history[h+7]:0;
             if(dead){
                 const struck=impact?.fatal;
-                const back=struck?s*impact.dx+c*impact.dz:(styles[style]===1?1:-1);
+                const back=struck?s*impact.dx+c*impact.dz:(outfits[style].style===1?1:-1);
                 const first=back>0?death+4:death;
                 const t=min(1,max(0,age-(struck?.044:0))/(.55+(hash&7)*.024-(struck?impact.power*.36:0)));
                 // Let the chest respond first. Rotate into the fall only as
@@ -704,6 +874,10 @@ function createBattleDraw(device,view,lighting){
                     shadow=max(0,min(1,(t-.74)/.16));
                 }else if(action===3){
                     if(t<.3){b=special;fraction=t/.3;}
+                    else if((kind===17||kind===24)&&t>=.65){
+                        // The wire's last quantized phase is 15/16.
+                        a=special+1;b=special+2;fraction=min(1,max(0,(t-.76)/(.9375-.76)));
+                    }
                     else{
                         a=special;b=special+1;
                         fraction=t<.65?(t-.3)/.35:.96+.04*cos((t-.65)*PI*14);
@@ -766,7 +940,7 @@ function createBattleDraw(device,view,lighting){
             bin[k+12]=held?(held>>12)/1023:stride-cycle;
             bin[k+13]=impact?(impact.patch<<10)|Math.round(fraction*1023):fraction;
             bin[k+14]=weight;
-            bin[k+15]=kind?0xd1d1d1:palette[hash>>>29];
+            bin[k+15]=kind===0?patrolTints[hash>>>29]:dye[kind];
             mesh.fill+=16;
         }
         for(let i=0;i<actors.length;i+=10){

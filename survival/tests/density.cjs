@@ -52,11 +52,12 @@ for(const [front,quota,x,y,z] of [[2,1200,67,0,-24],[3,4800,72,-.7,-32]]){
             peak=Math.max(peak,s.enemies.length);
             if(v.sent===quota && !sentAt) sentAt=v.time;
             if(sentAt && !s.enemies.length) break;
-            // Count affected actors once at each half-second sample, including
-            // the spawn, both floors, climbers, chasers and the boarding hall.
-            if(i%30===0) for(const e of s.enemies){
+            // Check the live defender every tick. After intercept() downs the
+            // defender, the return trail may cross this now vacant position.
+            for(const e of s.enemies){
+                if(p.hp>0 && Math.abs(e.y-y)<1.2 && (e.x-x)**2+(e.z-z)**2<.25) contacts++;
+                if(i%30)continue;
                 samples++;
-                if(Math.abs(e.y-y)<1.2 && (e.x-x)**2+(e.z-z)**2<.25) contacts++;
                 if(s.horde.near(e.x,e.z,.2).some(q=>q!==e && Math.abs(e.y-q.y)<.55)) overlaps++;
             }
             intercept(s);

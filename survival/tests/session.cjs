@@ -12,8 +12,8 @@ const root=join(__dirname,'../..');
 const read=path=>readFileSync(join(root,path),'utf8');
 const scripts=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
-const {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS}=new Function(
-    source+'\nreturn {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS};')();
+const {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS,AMMO,reserve,weaponSlot}=new Function(
+    source+'\nreturn {createSession,createPursuit,deployTeam,encodeState,decodeState,SHOP,ROLES,GUNS,AMMO,reserve,weaponSlot};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
 const world=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));
 
@@ -101,12 +101,61 @@ test('绝境整备期七只散群，医疗兵飞鱼六发只击倒首只，近�
     }
 });
 
+test('普通、精英、BOSS 按击杀归属发放物资，重复伤害、电脑和无主死亡不发放',()=>{
+    const s=session(2,true), [a,b,bot]=s.v.players;
+    const initial=s.v.players.map(p=>p.cash);
+    const awards=[];
+    function kill(kind,killer,reward){
+        const e=s.enemies[awards.length];
+        e.kind=kind;
+        assert.equal(s.horde.damage(e,e.hp-1,b),false);
+        assert.equal(s.horde.damage(e,1,killer),true);
+        assert.equal(s.horde.damage(e,1,b),false);
+        awards.push([e.id,killer?.id??-1,reward]);
+    }
+    for(const kind of [0,8,9,10,11,12,13,14,15,16])kill(kind,a,1);
+    for(const kind of [1,2,3,4,5,6,7,17,18,19])kill(kind,b,3);
+    for(const kind of [20,21,22,23,24])kill(kind,a,5);
+    kill(3,bot,0);
+    kill(6,null,0);
+    assert.deepEqual(s.v.players.map((p,i)=>p.cash-initial[i]),[35,30,0,0]);
+    const events=decodeState(encodeState(s.v,s.enemies)).v.events;
+    assert.deepEqual(events.filter(e=>e.type==='kill').map(e=>[e.eid,e.pid,e.reward]),awards);
+});
+
+test('第五波仅剩首领时不能结算，联机快照保留实际血量，击杀后进入第六波',()=>{
+    for(const humans of [1,4]){
+        const s=atStation(session(humans)),{v}=s;
+        s.horde.repopulate([]);
+        Object.assign(v,{wave:5,front:3,xl:true,quota:14,bank:25,left:0});
+        s.step();
+        s.step();
+        const boss=s.enemies.find(e=>e.id===v.boss.id);
+        assert.equal(boss.kind,20);
+        assert.equal(boss.maxHp,Math.round(3600*1.02*(1+(humans-1)*.55)));
+        assert.equal(v.events.filter(a=>a.type==='boss').length,1);
+        for(const e of s.enemies)if(e!==boss)s.horde.damage(e,e.hp,null);
+        s.horde.damage(boss,2400,v.players[0]);
+        run(s,90);
+        assert.equal(v.alive,1);
+        assert.equal(v.phase,'wave');
+        assert.equal(v.boss.hp,boss.maxHp-2400);
+        checkWire(s);
+        const cash=v.players[0].cash;
+        s.horde.damage(boss,boss.hp,v.players[0]);
+        assert.equal(v.players[0].cash,cash+5);
+        run(s,60);
+        assert.deepEqual([v.boss,v.cleared,v.phase,v.wave],[null,5,'prep',6]);
+        checkWire(s);
+    }
+});
+
 test('solo movement, shooting, reload, skill cooldown and inventory',()=>{
     const s=atStation(session()), [p]=s.v.players;
     assert.equal(s.v.players.length,1);
     run(s,15);
     assert(p.grounded && p.shop);
-    const z=p.z, start=p.ammo, stock=p.stock;
+    const z=p.z, start=p.ammo, stock=reserve(p);
     s.step({0:{aim:true,fire:true,seq:6,actions:['skill']}});
     assert.equal(p.seq,6);
     assert.equal(p.ammo,start-1);
@@ -116,12 +165,12 @@ test('solo movement, shooting, reload, skill cooldown and inventory',()=>{
     assert(p.reload>0 && p.skill<ROLES[p.role].cool);
     run(s,Math.ceil(60*GUNS[p.gun].reload));
     assert.equal(p.ammo,start);
-    assert.equal(p.stock,stock-1);
+    assert.equal(reserve(p),stock-1);
     s.step({0:{actions:['swap']}});
     assert.notEqual(p.gun,p.primary);
     s.step({0:{actions:['primary']}});
     assert.equal(p.gun,p.primary);
-    assert.equal(p.stock,stock-1);
+    assert.equal(reserve(p),stock-1);
     run(s,12,{0:{f:1,run:true}});
     assert(p.z<z-.5);
     s.step({0:{jump:true}});
@@ -466,11 +515,13 @@ function prepare(v,p,path,frame,upgrade){
     const movement=follow(p,path,0);
     if(movement)return movement;
     const actions=['ready'];
+    if(p.slot===1)actions.push('primary');
     if(p.shop&&frame%12===0){
         const room=type=>v.items.filter(a=>a.front===v.front&&a.type===type).length<2;
-        const next=GUNS[p.primary].upgrades[p.upgrades[p.primary]];
-        if(p.stock<GUNS[p.gun].stock*.5)actions.push('buy:0');
-        else if(upgrade && next!==undefined && p.cash>=SHOP[next].cost)actions.push('buy:'+next);
+        const primary=GUNS[p.primary],ammo=AMMO[primary.ammoType];
+        const next=primary.upgrades[weaponSlot(p,0).level];
+        if(reserve(p,p.primary)<primary.stock*.5&&p.cash>=ammo.cost)actions.push('buy:'+ammo.offer);
+        else if(upgrade && next!==undefined && p.cash>=SHOP[next].cost)actions.push('buy:'+next+':0');
         else if(v.bank<100&&!v.xl&&p.cash>=SHOP[11].cost)actions.push('buy:11');
         else if(p.cash>=SHOP[4].cost&&room('turret'))actions.push('buy:4');
         else if(p.cash>=SHOP[3].cost&&room('grid'))actions.push('buy:3');
@@ -516,7 +567,7 @@ function campaign(seed,humans,fill,surge=false,upgrade=false){
                 if(!input.fire&&p.ammo<10&&!p.reload)input.actions.push('reload');
                 if(p.hp<40&&p.med)input.actions.push('med');
                 if(v.alive>30&&!p.skill)input.actions.push('skill');
-                if(!p.ammo&&!p.stock)input.actions.push('secondary');
+                if(!p.ammo&&!reserve(p))input.actions.push('secondary');
                 inputs[p.id]=input;
             }
             s.step(inputs);
@@ -525,7 +576,7 @@ function campaign(seed,humans,fill,surge=false,upgrade=false){
         assert.notEqual(v.phase,'wave','no resolution within three minutes');
         gateByWave.push(Math.round(v.gate));
     }
-    return {seed,humans,fill,surge,tiers:crew.map(p=>1+p.upgrades[p.primary]),
+    return {seed,humans,fill,surge,tiers:crew.map(p=>1+weaponSlot(p,0).level),
         cleared:v.cleared,gateByWave,peak,kills:v.kills};
 }
 

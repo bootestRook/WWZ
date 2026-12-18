@@ -206,7 +206,7 @@ function moveSurvivor(motion,trace,p,input,dt){
     p.yaw=input.yaw??p.yaw;
     p.pitch=Math.max(-1.47,Math.min(1.47,input.pitch??p.pitch));
     if(p.hp<=0)return;
-    const aim=input.aim&&!GUNS[p.gun].melee;
+    const aim=input.aim&&p.gun>=0&&!GUNS[p.gun].melee;
     const run=!!input.run&&!aim&&!input.fire&&!input.use;
     const speed=(aim?.64:input.use?.5:1);
     p.run=run&&!!(input.f||input.r);
@@ -224,9 +224,10 @@ function createSession(world,options){
     const fronts=[[0,-78],[-68,-8],[67,-24],[-72,-28]];
     const players=options.players.map(({id,name,hero,role,bot})=>{
         const gun=ROLES[role].weapon;
-        return {id,name,hero,role,bot:!!bot,pitch:0,vx:0,vy:0,vz:0,grounded:false,hp:100,shield:0,down:0,respawn:0,pressure:0,
+        return {id,name,hero,role,bot:!!bot,pitch:0,vx:0,vy:0,vz:0,grounded:false,
+            hp:TRAINING.health.values[0],shield:0,shieldMax:0,down:0,respawn:0,pressure:0,
             cash:150,kills:0,heads:0,saves:0,med:1,skill:0,buff:0,gun,primary:gun,
-            ammo:GUNS[gun].mag,stock:GUNS[gun].stock,reload:0,aim:false,ready:false,
+            ammo:GUNS[gun].mag,reload:0,aim:false,ready:false,
             hook:null,hookAge:0,hookMiss:null,hookFlight:null,interact:'',progress:0,shop:false,seq:0};
     });
     const v={time:0,phase:'prep',wave:1,front:0,xl:false,left:0,gate:100,coreHit:-10,bank:0,kills:0,
@@ -256,7 +257,7 @@ function createSession(world,options){
 
     function emit(e){
         if(e.type==='loot'&&v.task?.kind==='loot')v.task.now=Math.min(v.task.goal,v.task.now+1);
-        if(e.type==='blast'&&e.pid>=0&&e.radius===8) s.surfaces.burst(e,e.x,e.y,e.z,5);
+        if(e.type==='blast'&&e.role===4) s.surfaces.burst(e,e.x,e.y,e.z,5);
         v.events.push({...e,id:++serial,t:v.time});
     }
     function clear(a,b){
@@ -268,7 +269,9 @@ function createSession(world,options){
         if(!environment)hurtUntil[p.id]=v.time+.27;
         const absorbed=Math.min(p.shield,damage);
         p.shield-=absorbed;
-        p.hp=Math.max(0,p.hp-Math.max(0,damage-absorbed));
+        const armor=environment?0:trainingValue(p,'armor');
+        // Keep fractional damage on small hits without leaving a floating-point sliver of HP.
+        p.hp=Math.max(0,Math.round(p.hp*100-(damage-absorbed)*(100-armor))/100);
         emit({type:'hurt',pid:p.id,x:from?.x??p.x,y:from?.y??p.y,z:from?.z??p.z});
         if(!p.hp){
             p.down=22;p.aim=p.run=false;p.reload=0;p.vx=p.vy=p.vz=0;
@@ -292,7 +295,7 @@ function createSession(world,options){
         emit({type:'note',text:p.name+' '+cause+'，'+p.respawn+' 秒后在附近复活'});
     }
     function revive(p,hp){
-        p.hp=hp;p.down=p.respawn=0;p.shield=0;p.aim=false;p.reload=0;
+        p.hp=hp;p.down=p.respawn=0;p.shield=p.shieldMax=0;p.aim=false;p.reload=0;
         hurtUntil[p.id]=v.time+3;
         emit({type:'heal',pid:p.id,x:p.x,y:p.y,z:p.z});
     }
@@ -312,7 +315,7 @@ function createSession(world,options){
             if(p.respawn<1e-8){
                 const {x,y,z}=respawnPoint(s,p,returnRandom);
                 Object.assign(p,{x,y,z,vx:0,vy:0,vz:0,grounded:false});
-                revive(p,100);
+                revive(p,trainingValue(p,'health'));
             }
         }
     }
@@ -331,15 +334,16 @@ function createSession(world,options){
     }
     function kill(p,e,head=false){
         v.kills++;
+        const reward=!p||p.bot ? 0 : isBoss(e.kind) ? 5 : isElite(e.kind) ? 3 : 1;
         if(p){
             p.kills++;if(head)p.heads++;
-            if(!p.bot&&(e.kind||p.kills%6===0))p.cash+=e.kind?4:1;
+            p.cash+=reward;
         }
         const task=v.task;
-        if(task&&((task.kind==='head'&&head)||(task.kind==='special'&&e.kind)))
+        if(task&&((task.kind==='head'&&head)||(task.kind==='special'&&isSpecial(e.kind))))
             task.now=Math.min(task.goal,task.now+1);
         emit({type:'kill',pid:p?.id??-1,eid:e.id,x:e.x,y:e.y,z:e.z,yaw:e.yaw,
-            kind:e.kind,head:!!head,scale:e.scale});
+            kind:e.kind,head:!!head,scale:e.scale,reward});
     }
     function prepare(){
         const w=v.wave;
@@ -365,7 +369,7 @@ function createSession(world,options){
         for(const p of players){
             p.ready=false;
             p.pressure=0;
-            if(p.bot&&p.hp>0){s.combat.refill(p);p.hp=Math.min(100,p.hp+35);}
+            if(p.bot&&p.hp>0){s.combat.refill(p);p.hp=Math.min(trainingValue(p,'health'),p.hp+35);}
         }
         s.economy.refresh();
         s.horde.repopulate(streetGroups(s));
@@ -425,7 +429,7 @@ function createSession(world,options){
         const commands={};
         for(const p of players)if(p.hp<=0)recover(p);
         for(const p of players){
-            p.progress=0;p.interact='';p.shop=false;
+            p.progress=0;p.interact='';p.shop=false;p.pickup=0;
             if(p.mark&&p.mark.until<=v.time)p.mark=null;
             if(p.hp<=0)continue;
             const input=(p.bot?botControl(p,dt):inputs[p.id])||{actions:[]};

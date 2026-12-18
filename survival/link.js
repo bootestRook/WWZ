@@ -112,7 +112,8 @@ function createReplica(world,id){
             trace.remove(id);
         }
         replayCuts(v.cuts);
-        local={...v.players.find(p=>p.id===id)};
+        const player=v.players.find(p=>p.id===id);
+        local={...player,reserves:player.reserves.slice()};
         if(!old||!local.hp||!old.hp){
             // A final shot and a knockdown may arrive in the same snapshot.
             // Keep its sequence until the event loop acknowledges it.

@@ -181,18 +181,83 @@ function createEconomy(s) {
         }
         return true;
     }
-    function buy(p,index) {
+    // Try the ground in front first, then fan out on the same floor. If
+    // crowded, keep the valid point with the most room between weapons.
+    function dropPoint(p) {
+        let best,room=-1;
+        const y0=p.y+.55;
+        const depth=s.trace(p.x,y0,p.z,0,-1,0,70);
+        if(depth>=70)return;
+        const floor=y0-depth;
+        for(const radius of [1.55,2.7,.62,0]){
+            const steps=Math.ceil(radius*6);
+            for(let i=0;i<=steps;i++){
+                const angle=p.yaw+(i%2?1:-1)*Math.ceil(i/2)*Math.PI*2/(steps+1);
+                const x=p.x-Math.sin(angle)*radius,z=p.z-Math.cos(angle)*radius;
+                const d=s.trace(x,floor+.55,z,0,-1,0,1.1);
+                if(d<=.08||d>=1.1)continue;
+                const y=floor+.55-d;
+                if(!s.clear({x:p.x,y:floor,z:p.z},{x,y,z}))continue;
+                const yaw=p.yaw;
+                if([1,-1].some(k=>s.trace(x,y+.13,z,k*Math.cos(yaw),0,-k*Math.sin(yaw),.55)<.55))continue;
+                let nearest=1.12**2;
+                for(const a of v.items)if(Math.abs(a.y-y)<.65)
+                    nearest=Math.min(nearest,(a.x-x)**2+(a.z-z)**2);
+                if(nearest>room){best={x,y,z,yaw};room=nearest;}
+                if(nearest>=1.12**2)return best;
+            }
+        }
+        return best;
+    }
+    function replace(p,slot,next) {
+        const old=weaponSlot(p,slot);
+        if(old.gun>=0){
+            const point=dropPoint(p);
+            if(!point){
+                note(p,'没有合适的落点');
+                return false;
+            }
+            Object.assign(item('weapon',gunName(old),[point.x,point.z,point.y],point.yaw),old);
+        }
+        s.combat.equip(p,slot,next);
+        return true;
+    }
+    function targetWeapon(p) {
+        if(p.pitch>-.24)return;
+        const cp=Math.cos(p.pitch),dx=-Math.sin(p.yaw)*cp,dy=Math.sin(p.pitch),dz=-Math.cos(p.yaw)*cp;
+        let target,best=.92;
+        for(const a of v.items){
+            if(a.type!=='weapon')continue;
+            const x=a.x-p.x,y=a.y+.13-p.y-1.66,z=a.z-p.z;
+            if(x*x+z*z>3.2**2||Math.abs(p.y-a.y)>1.2)continue;
+            const length=Math.hypot(x,y,z),dot=(x*dx+y*dy+z*dz)/length;
+            if(dot>best&&s.trace(p.x,p.y+1.66,p.z,x/length,y/length,z/length,length)>=length-.06){
+                target=a;best=dot;
+            }
+        }
+        return target;
+    }
+    function buy(p,index,slot) {
         const offer = SHOP[index];
         if (!offer) return;
         if (offer.equip!==undefined && GUNS[offer.equip].melee && ROLES[p.role].weapon!==offer.equip) return;
-        if (offer.gun!==undefined &&
-            (p.primary!==offer.gun || p.upgrades[offer.gun]!==offer.from)) return;
+        if (offer.gun!==undefined) {
+            if(slot!==0&&slot!==1)return;
+            const weapon=weaponSlot(p,slot);
+            if(weapon.gun!==offer.gun||weapon.level!==offer.from)return;
+            if(offer.node&&!canLight(weapon,offer.node))return;
+        }else if(slot!==undefined)return;
+        if (offer.training) {
+            const key=offer.training,level=p.ranks[key];
+            if (level!==offer.from) return;
+            if (offer.node && (offer.index!==(key==='skill'?p.role:p.hero) ||
+                !canLight({level,tree:p[key+'Tree']},offer.node))) return;
+        }
         if (p.cash<offer.cost) return note(p,'物资不足 · 还需 '+(offer.cost-p.cash));
         let text = offer.name;
-        if (index===0) {
-            const fighting=v.phase==='wave';
-            if (!s.combat.refill(p,fighting)) return note(p,fighting?'备弹已满':'弹药已满');
-            if (fighting) text='已补充主副武器备弹';
+        if (offer.ammoType!==undefined) {
+            p.reserves[offer.ammoType]+=offer.rounds;
+            text+=' +'+offer.rounds;
         } else if (index===1) {
             if (p.med>=3) return note(p,'医疗包已满');
             p.med++;
@@ -204,14 +269,32 @@ function createEconomy(s) {
             if (!deploy(p,index)) return note(p,'该防区的'+offer.name+'已满');
             text = FRONTS[v.front]+' · '+offer.name+'已部署';
         } else if (offer.equip!==undefined) {
-            if (p.primary===offer.equip) return note(p,'已携带此武器');
-            s.combat.equip(p,offer.equip);
+            const gun=offer.equip,g=GUNS[gun];
+            if (p.primary===gun||p.secondary===gun) return note(p,'已携带此武器');
+            if(!replace(p,pickupSlot(p),{gun,ammo:g.mag,level:0,tree:0}))return;
+            if(!g.melee)p.reserves[g.ammoType]+=AMMO[g.ammoType].rounds;
         } else if (index===11) {
             if (v.bank>=100) return note(p,'应急蓄能已满');
             v.bank = Math.min(100,v.bank+25);
+        } else if (offer.training) {
+            const key=offer.training,from=offer.from;
+            const oldCooldown=key==='skill'?skillCooldown(p):0;
+            if (offer.node) p[key+'Tree']|=offer.node.bit;
+            else p.ranks[key]++;
+            if (key==='health') p.hp+=trainingValue(p,key)-TRAINING.health.values[from];
+            // Keep the elapsed fraction of a running cooldown. Active casts
+            // and any stored ultimate charge are independent of the purchase.
+            if (key==='skill') p.skill*=skillCooldown(p)/oldCooldown;
+        } else if (offer.node) {
+            if(slot===p.slot){
+                const old=weaponConfig(p);
+                p.tree|=offer.node.bit;
+                if(p.reload)p.reload*=weaponConfig(p).reload/old.reload;
+            }else p.otherTree|=offer.node.bit;
         } else {
-            p.upgrades[offer.gun]++;
-            text=gunName(p,offer.gun);
+            if(slot===p.slot)p.level++;
+            else p.otherLevel++;
+            text=gunName(weaponSlot(p,slot));
         }
         p.cash -= offer.cost;
         note(p,text+'　−'+offer.cost);
@@ -228,7 +311,7 @@ function createEconomy(s) {
             const a=f.a;
             if (a.hp<=0 || Math.abs(e.y-a.y)>1.25 || Math.abs(e.x-a.x)>f.rx || Math.abs(e.z-a.z)>f.rz) continue;
             if (a.type==='wall') {
-                a.hp = Math.max(0,a.hp-dt*(e.kind===3 ? 4 : 1));
+                a.hp = Math.max(0,a.hp-dt*(isBoss(e.kind) ? 12 : e.kind===3 ? 4 : 1));
                 if (e.kind===5 && e.lastWall!==a.id) {
                     e.vault = .55;
                     e.lastWall = a.id;
@@ -285,15 +368,30 @@ function createEconomy(s) {
                 continue;
             }
             p.shop = shops.some(a=>Math.abs(p.y-a.y)<1.9 && (p.x-a.x)**2+(p.z-a.z)**2+(p.y-a.y)**2<=9*9 && s.clear(p,a));
-            // A held interaction cannot also submit a purchase.
-            if (p.shop && !input.use && input.actions) for (const action of input.actions) {
-                if (/^buy:\d{1,2}$/.test(action)) {
-                    buy(p,Number(action.slice(4)));
-                    break;
-                }
+            const actions=input.actions||[];
+            const purchase=p.shop&&!input.use&&actions.find(a=>/^buy:(0|[1-9]\d{0,2})(:[01])?$/.test(a));
+            if(purchase){
+                const [,index,slot]=purchase.split(':');
+                buy(p,+index,slot===undefined?undefined:+slot);
+            }else if(!input.use&&actions.includes('drop')&&p.gun>=0){
+                const name=gunName(p);
+                if(replace(p,p.slot,null))note(p,'已丢弃 '+name);
             }
-            if (p.interact) holds.delete(p.id);
-            else search(p,input,dt);
+            if(p.interact){holds.delete(p.id);continue;}
+            const target=targetWeapon(p);
+            if(!target){search(p,input,dt);continue;}
+            holds.delete(p.id);
+            const slot=pickupSlot(p);
+            if(!input.use&&!purchase&&!actions.includes('drop')&&actions.includes('take:'+target.id)){
+                if(replace(p,slot,target)){
+                    remove(target);
+                    note(p,'已拾取 '+target.name);
+                }
+                continue;
+            }
+            p.pickup=target.id;
+            const label=weaponSlot(p,slot).gun<0?'拾取':'替换'+(slot===0?'主':'副')+'武器为';
+            p.interact='F　'+label+' '+target.name;
         }
     }
     return {refresh,tick,block};

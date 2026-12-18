@@ -2,7 +2,7 @@ function createControls(canvas,pad,active,hotkey,settings){
     let yaw=0,pitch=0,kick=0,sway=0,dx=0,dy=0,stickX=0,stickY=0,drag=null;
     const held=new Set(),actions=[];
     const actionMap={KeyR:'reload',KeyQ:'ult',KeyE:'skill',KeyC:'hook',KeyV:'melee',KeyG:'med',KeyT:'ready',KeyZ:'mark',
-        Digit1:'primary',Digit2:'secondary'};
+        Digit1:'primary',Digit2:'secondary',KeyX:'drop'};
     const keys={KeyM:'map',KeyF:'interact',KeyP:'stats',Space:'next',Escape:'escape'};
     const coarse=matchMedia('(pointer:coarse)').matches;
     const locked=()=>document.pointerLockElement===canvas;
@@ -101,7 +101,7 @@ function createControls(canvas,pad,active,hotkey,settings){
     const buttons=[['fire','开火',78,14],['aim','瞄准',15,14],['KeyF','交互',15,76],
         ['reload','换弹',150,13],['skill','技能',85,87],['Space','跳',150,76],
         ['swap','切换',205,15],['med','医疗',205,76],['melee','近战',260,15],
-        ['ult','大招',260,76],['hook','钩锁',315,76]];
+        ['ult','大招',260,76],['hook','钩锁',315,76],['drop','丢弃',315,15]];
     pad.innerHTML='<div><i></i></div>'+buttons.map(([a,text,x,y])=>
         '<button data-action="'+a+'" aria-label="'+text+'" style="right:'+x+'px;bottom:'+y+'px">'+text+'</button>').join('')+
         ['暂停','地图','标记','准备'].map((name,i)=>'<button data-action="'+['pause','map','mark','ready'][i]+

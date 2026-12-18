@@ -5,7 +5,7 @@ function createSound(){
     const sounds={}, recipes=new Map(), voices=new Map();
     let ctx,master,stage,far,clock,warmId,modeName='menu',level=.8;
     let step=0,nextBeat=0,nextHorn=0,danger=0,heavy=false;
-    let phase,wave,count,gate,ground,foot=0,ready,charged,wasDown=false,reloading=0;
+    let phase,wave,count,ground,foot=0,ready,charged,wasDown=false,reloading=0;
     let motor,sawing=0;
     const until=new Map();
     const roll=(a,b)=>a+Math.random()*(b-a);
@@ -348,7 +348,7 @@ function createSound(){
         if(name===modeName)return;
         modeName=name;
         if(name==='menu'||name==='over'){
-            phase=wave=gate=count=ground=ready=charged=undefined;
+            phase=wave=count=ground=ready=charged=undefined;
             wasDown=false;reloading=sawing=0;danger=0;heavy=false;foot=0;
         }
         if(!ctx)return;
@@ -477,12 +477,13 @@ function createSound(){
             const y=packed?actors[i+2]:a.y,d=flat+3*(y-p.y)**2;
             const kind=packed?actors[i+5]:a.kind;
             if(d<range){range=d;pan=side(p,x,z);}
-            if(kind&&d<specialD){special=kind;specialD=d;specialPan=side(p,x,z);}
+            if(d<specialD&&isSpecial(kind)){special=kind;specialD=d;specialPan=side(p,x,z);}
         }
         const near=1-Math.sqrt(range)/48;
         danger=clamp(v.alive/260+.55*near+(p.hp<35?.12:0),0,1);
         if(special&&allow('warning',roll(2.3,4.2))){
-            play(special===1?'cry2':'cry1',.17,[1,1.12,1.13,.53,.82,1.43,.72,.61][special],specialPan);
+            const skill=INFECTED[special].skill;
+            play(skill===1?'cry2':'cry1',.17,isBoss(special)?.48:[1,1.12,1.13,.53,.82,1.43,.72,.61][skill],specialPan);
         }
         if(near>0&&allow('bite',roll(.55,1.35))){
             play(near>.78?'cry1':'cry0',.05+.16*near,roll(.71,1.16),pan,0,near<.55);
@@ -504,6 +505,16 @@ function createSound(){
         const d=spatial?Math.hypot(e.x-p.x,(e.y??p.y)-p.y,e.z-p.z):0;
         const gain=1/(1+d*.061);
         switch(e.type){
+            case 'boss':
+                play('horn',.26,.72);
+                play('drum',.57,.68,0,.22);
+                play('cry2',.36,.48,0,.4);
+                break;
+            case 'coreHit':
+                play('bolt',.36,.5);
+                play('siren',.26,1.48);
+                play('siren',.21,1.83,0,.32);
+                break;
             case 'shot':{
                 if(e.blast)detonation(p,e,own);
                 if(e.surface||e.shards)contactSound(p,e,own);
@@ -514,17 +525,17 @@ function createSound(){
                 break;
             }
             case 'threat':{
-                const cue=threats[e.kind];
+                const skill=INFECTED[e.kind].skill,cue=threats[skill];
                 if(!cue||d>=cue[0]||!allow('threat'+e.kind,cue[2]))break;
                 // Don't lay a generic warning over the attack itself.
                 until.set('warning',max(until.get('warning')||0,ctx.currentTime+1.1));
-                play('threat'+e.kind,cue[1]*gain,roll(.96,1.04),pan,0,d>18);
+                play('threat'+skill,cue[1]*gain,isBoss(e.kind)?.74:roll(.96,1.04),pan,0,d>18);
                 break;
             }
             case 'crash':
                 if(e.kind===7){
                     if(d<48&&allow('bone',.13))play('bone',.63*gain,roll(.89,1.03),pan,0,d>25);
-                }else if(e.kind===3){
+                }else if(INFECTED[e.kind].skill===3){
                     if(d<36&&allow('ram',.22)){
                         play('impact',.58*gain,.54,pan,0,d>20);
                         play('drum',.54*gain,.74,pan,.024);
@@ -657,7 +668,6 @@ function createSound(){
             if(phase==='wave'){
                 play('siren',.19,heavy?.72:1);
                 play('drum',.45,.87);
-                if(heavy)play('horn',.19,.84,.35,.44);
             }else if(phase==='prep'){
                 play('bell',.18,1.13);play('bell',.15,1.68,0,.22);
                 if(wave>1)play('bell',.17,2.26,0,.44);
@@ -668,10 +678,6 @@ function createSound(){
             if(count>0&&count<=5)play('ping',.185,count===1?1.5:1);
             if(count===10)play('siren',.113,1.19);
         }
-        if(gate>v.gate&&allow('gate',v.gate<32?.98:2.3)){
-            play('bolt',.30,.5);play('siren',.115,v.gate<32?1.67:1.37);
-        }
-        gate=v.gate;
         if(ready===false&&p.skill<=0)play('ring',.091,.81);
         ready=p.skill<=0;
         if(charged===false&&p.charge>=ULT_COST){

@@ -11,8 +11,8 @@ const root=join(__dirname,'../..');
 const read=file=>readFileSync(join(root,file),'utf8');
 const scripts=readdirSync(join(root,'survival/sim')).filter(f=>f.endsWith('.js'));
 const source=['cpu/motion.js','cpu/rush.js','cpu/voxels.js',...scripts.map(f=>'survival/sim/'+f)].map(read).join('\n');
-const {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS}=new Function(
-    source+'\nreturn {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS};')();
+const {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS,SHOP,AMMO,reserve}=new Function(
+    source+'\nreturn {createSession,deployTeam,actorData,createWayfinder,createBots,CORE,GUNS,SHOP,AMMO,reserve};')();
 const packed=read('dist/断潮.html').match(/<script [^>]*id="scene"[^>]*>([^<]+)</)[1];
 const world=JSON.parse(gunzipSync(Buffer.from(packed,'base64')));
 const fronts=[[0,-78],[-68,-8],[67,-24],[-72,-28]];
@@ -154,7 +154,7 @@ test('staying in the deployment corner draws pursuers while three bots defend th
 
 test('all defenders contribute to the opening surge but cannot clear it alone',()=>{
     const s=game(0,true,false),[p,...bots]=s.v.players;
-    const pilot=createPilot(s.lanes,s.trace,0,1,createWayfinder,GUNS);
+    const pilot=createPilot(s.lanes,s.trace,0,1,{createWayfinder,GUNS,SHOP,AMMO,reserve});
     for (let i=0;i<60*225 && s.v.wave===1 && s.v.phase!=='over';i++) {
         s.step([pilot(s.v,p,actorData(s.enemies))]);
     }
@@ -215,17 +215,29 @@ test('a disconnected human is covered immediately and returns to primary on resu
     s.step();
     assert.equal(p.gun,p.primary);
     p.skill=10;
-    p.ammo=p.stock=0;
+    p.ammo=p.reserves[GUNS[p.gun].ammoType]=0;
     run(s,90);
     assert.equal(p.gun,5);
-    assert.equal(p.otherAmmo+p.otherStock,0);
+    assert.equal(p.otherAmmo+reserve(p,p.primary),0);
     p.skill=0;
     run(s,18);
-    assert(p.skill>0 && p.gun===p.primary && p.stock>0);
+    assert(p.skill>0 && p.gun===p.primary && reserve(p)>0);
     p.bot=false;
     s.step({0:{yaw:1.234,actions:['secondary']}});
     assert.equal(p.yaw,1.234);
     assert.equal(p.gun,5);
+});
+
+test('takeover keeps a secondary rifle usable and supports a completely empty inventory',()=>{
+    const s=game(),p=s.v.players[0];
+    s.combat.equip(p,1,{gun:3,level:1,ammo:4,tree:0});
+    s.combat.equip(p,0,null);
+    p.bot=true;
+    run(s,30);
+    assert.deepEqual([p.slot,p.gun,p.level],[1,3,1]);
+    s.combat.equip(p,1,null);
+    run(s,30);
+    assert.deepEqual([p.gun,p.aim,p.reload],[-1,false,0]);
 });
 
 test('takeover at remote supply sites returns to the station without falling through the roadway',()=>{

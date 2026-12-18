@@ -2,7 +2,7 @@
 const { randomBytes, randomInt } = require('node:crypto');
 const { WebSocket } = require('ws');
 
-const VALID_ACTION = /^(?:fire|reload|swap|primary|secondary|skill|ult|hook|melee|med|ready|mark|buy:(?:[0-9]|1[0-9]|2[0-7]))$/;
+const VALID_ACTION = /^(?:fire|reload|swap|primary|secondary|skill|ult|hook|melee|med|ready|mark|drop|take:[1-9]\d{0,9}|buy:(0|[1-9]\d{0,2})(?::([01]))?)$/;
 const validIndex = (n, count) => Number.isInteger(n) && n >= 0 && n < count;
 const clamp = (x, limit) => Number.isFinite(x) ? Math.max(-limit, Math.min(limit, x)) : 0;
 const linked = seat => seat.ws?.readyState === WebSocket.OPEN;
@@ -77,7 +77,14 @@ function sampleInput(seat, msg) {
     const actions = [];
     if (Array.isArray(msg.actions)) {
         for (const a of msg.actions) {
-            if (typeof a === 'string' && VALID_ACTION.test(a) && !actions.includes(a)) actions.push(a);
+            if (typeof a!=='string' || actions.includes(a)) continue;
+            const match=VALID_ACTION.exec(a);
+            if (!match) continue;
+            if (match[1]!==undefined) {
+                const offer=seat.room.game.SHOP[match[1]];
+                if (!offer || (offer.gun!==undefined)!==(match[2]!==undefined)) continue;
+            }
+            actions.push(a);
         }
     }
     queue.push({
@@ -101,7 +108,7 @@ function consumeInput(seat,p,now) {
     if (next) {
         p.seq = next.seq;
         if (!next.fire || next.actions.includes('fire')) seat.waitRelease = false;
-        if (seat.waitRelease && !seat.room.game.GUNS[p.gun].auto) next.fire = false;
+        if (seat.waitRelease && !seat.room.game.GUNS[p.gun]?.auto) next.fire = false;
         seat.command = next;
         return next;
     }

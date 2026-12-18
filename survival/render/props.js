@@ -358,14 +358,26 @@ ${abilityShader}
                 box(shoulder[0]*1.19,chest-.073,lean-.03,.149,.04,.163,chalk,.1,.32,tube);
             }
         }
+        const config=weaponConfig(p);
         let kick=0,swing=0;
         for(const ev of events)if(ev.pid===p.id&&t-ev.t<.35){
             const age=t-ev.t;
             if(ev.type==='shot'&&!ev.drone)kick=max(kick,1-age*8);
             if(ev.type!=='melee'||down)continue;
             if(ev.quick){
-                if(!GUNS[p.gun].melee)swing=max(swing,sin(age*PI/.32));
-            }else if(p.gun===CLUB&&ev.gun===CLUB)swing=max(swing,sin(age*PI/.35));
+                if(!config?.melee)swing=max(swing,sin(age*PI/.32));
+            }else if(p.gun===CLUB&&ev.gun===CLUB){
+                const phase=age*GUNS[CLUB].interval/(.35*config.interval);
+                if(phase<1)swing=max(swing,sin(phase*PI));
+            }
+        }
+        if(p.gun<0){
+            for(const side of pair){
+                const reach=side>0?swing:0;
+                arm(side,[side*.158,chest-.058,lean-.283-.31*reach],
+                    [side*.277,chest-.278+.213*reach,lean-.089-.215*reach],.6);
+            }
+            return;
         }
         if(p.gun===CLUB){
             // The wrist leads the sweep, carrying the whole rod across the chest.
@@ -404,15 +416,16 @@ ${abilityShader}
                 box(...saw(.433),.036,.026,.121,amber,0,pitch);
                 box(...saw(.34,.104),.205,.074,.02,seal,0,pitch);
                 for(let i=0;i<4;i++)box(...saw(.16+.026*i,.026),.182,.063,.012,ink,0,pitch);
+                const chain=spin?t*.86*GUNS[SAW].interval/config.interval%.048-.024:0;
                 for(const s of pair)for(let i=0;i<9;i++){
-                    const f=.377+.048*i+(spin?s*(t*.86%.048-.024):0);
+                    const f=.377+.048*i+s*chain;
                     box(...saw(f,.063*s),.036,.017,.022,steel,0,pitch);
                 }
             }
             return;
         }
         // The short reload dip, recoil and reach all move both hand targets.
-        const reload=p.reload>0?sin(PI*min(1,p.reload/GUNS[p.gun].reload)):0;
+        const reload=p.reload>0?sin(PI*min(1,p.reload/config.reload)):0;
         const pitch=down?-1:min(1.05,max(-1.12,p.pitch*.81-(p.aim?0:.19)-reload*.72+kick*.084));
         const cp=cos(pitch),sp=sin(pitch),length=[.65,.5,.61,.72,.69,.27][p.gun];
         const gx=.103-.19*swing,gy=chest+.045+(p.aim?.08:0)-reload*.076-.15*swing;
@@ -433,6 +446,75 @@ ${abilityShader}
             const top=grip(length*.3);top[1]+=.084*cp;top[2]+=.084*sp;
             box(...top,.052,.061,.107,ink,0,pitch);
             box(...grip(length*.68),.093,.022,.034,mark,.1,pitch);
+        }
+    }
+    // Rest on one side, muzzle along local +X. Stamped bands mark the tier.
+    const paint=[0xe4a441,0x61b5ab,0xd45d3e,0xc4c6bb,0xd49632,0x9bb183];
+    // One to three stripes per colour keeps all marks on the pistol slide.
+    // Level 10 has a gold plate. Specialised weapons add a bright centre.
+    const grades=[0xb4f3eb,0x53bcff,0xbd89ff,amber];
+    function droppedWeapon({gun,level,tree},distance){
+        const tint=tree?0xff699e:grades[Math.floor(level/3)],pistol=gun===SIDEARM;
+        const half=[.43,.32,.39,.52,.48,.16,.4,.46][gun];
+        const y=gun===SAW?.119:gun===4?.084:.066;
+        floor(half*1.22,gun===CLUB?.11:.253,.71);
+        stamp(...at(0,y+.042,0),.36,tint,tree?.48:.29,.22);
+        if(distance>14){
+            box(0,y,0,half*2,.068,.087,steel);
+            box(0,y,0,.13,.081,.096,tint,.5);
+            return;
+        }
+        let band=0,top=y+.045;
+        if(gun===CLUB){
+            link([-.4,y,0],[-.17,y,0],.053,ink);
+            link([-.17,y,0],[.4,y,0],.043,edge);
+            link([.27,y,0],[.39,y,0],.064,steel);
+            link([.36,y,0],[.406,y,0],.071,edge);
+            band=-.177;top=y+.025;
+        }else if(gun===SAW){
+            box(-.193,y,0,.259,.178,.189,orange);
+            box(-.193,y,.079,.27,.19,.052,seal);
+            for(const s of pair)box(-.373,y,s*.052,.156,.043,.032,ink);
+            box(-.439,y,0,.035,.044,.114,ink);
+            box(-.164,y,-.125,.034,.042,.092,ink);
+            box(-.164,y,-.166,.041,.224,.036,ink);
+            box(.162,y,0,.464,.026,.119,ink);
+            box(.162,y,0,.464,.034,.087,edge);
+            box(.393,y,0,.119,.027,.119,ink,0,0,tube);
+            box(.393,y,0,.087,.035,.087,edge,0,0,tube);
+            for(const s of pair)for(let i=0;i<9;i++)box(.008+i*.045,y,s*.062,.021,.032,.016,steel);
+            band=-.186;top=y+.091;
+        }else{
+            const heavy=gun===4,compact=gun===1,scope=gun===3,scatter=gun===2;
+            const grip=pistol?-.072:compact?-.087:-.123;
+            const front=pistol?.13:compact?.198:scatter?.293:.257;
+            const depth=heavy||scatter?.124:pistol?.073:.095;
+            box((grip+front)/2,y,0,front-grip+.08,.077,depth,seal);
+            box(front-.057,y,0,.14,.084,depth+.008,paint[gun]);
+            link([grip,y,.027],[grip-.044,y,.169],.067,ink,.057,0,block);
+            link([front,y,0],[half,y,0],scatter?.071:.037,steel);
+            box(half-.029,y,0,.06,.054,scatter?.088:.063,ink);
+            if(!pistol){
+                box((grip-half)/2,y,.018,grip+half,.06,compact?.043:.082,steel);
+                box(-half+.032,y,.041,.067,.084,.147,ink);
+                if(scope){
+                    box(-.045,y,-.071,.12,.052,.065,seal);
+                    link([-.184,y,-.117],[.116,y,-.117],.065,ink);
+                    link([.054,y,-.117],[.123,y,-.117],.091,steel);
+                }else box(-.073,y,-.075,.064,.048,.061,ink);
+                if(heavy)box(.028,y,.122,.158,.147,.149,steel);
+                else if(scatter)box(.275,y,.047,.177,.065,.056,ink);
+                else link([.023,y,.043],[.052,y,compact?.211:.173],compact?.05:.079,steel,.06,0,block);
+                for(let i=0;i<3;i++)box(front-.095+i*.037,y+.041,0,.021,.008,.05,ink);
+            }
+            band=grip+.039;
+        }
+        if(level===LEVEL_CAP-1){
+            box(band,top,0,.078,.016,.062,amber,.62);
+            if(tree)box(band,top+.005,0,.04,.017,.064,tint,.93);
+        }else{
+            const n=level%3;
+            for(let i=0;i<=n;i++)box(band+(i-n*.5)*.028,top,0,.017,.016,.062,tint,.58);
         }
     }
     function supply(kind,distance,t){
@@ -774,12 +856,12 @@ ${abilityShader}
                 particles.push(rounds.prepare(e,t));
             }else if(e.type==='melee'&&e.hit){
                 impacts.add(e,t,cam,self);
-            }else if(e.type==='blast'&&e.pid>=0&&e.radius===8){
-                particles.push(rounds.prepare({...e,blast:[e.x,e.y,e.z,e.radius]},t));
-                abilities.add(e);
-            }else if(e.type==='skill'||e.type==='ult')abilities.add(e);
-            else if(e.type==='blast'||e.type==='pulse'||
-                e.type==='heal'||e.type==='loot')particles.push(e);
+            }else if(e.type==='blast'){
+                if(e.role===4)particles.push(rounds.prepare({...e,blast:[e.x,e.y,e.z,e.radius]},t));
+                else particles.push(e);
+                if(e.role===4||e.role===6)abilities.add(e);
+            }else if(e.type==='ult'||e.type==='skill'&&e.role!==6)abilities.add(e);
+            else if(e.type==='pulse'||e.type==='heal'||e.type==='loot')particles.push(e);
         }
         while(particles.length&&t-particles[0].t>.65)particles.shift();
         muzzles.clear();
@@ -789,12 +871,13 @@ ${abilityShader}
             const radius=type==='grid'?4:3;
             if(!visible(x,y+1,z,radius,0))continue;
             const d=hypot(cam.x-x,cam.y-y,cam.z-z);
-            if(d>140)continue;
+            if(d>(type==='weapon'?26:140))continue;
             base(x,y,z,o.yaw);
             if(type==='shop'||type==='cache'||type==='med'||type==='ammo'){
                 Y+=o.lift||0;
                 supply(type,d,t);
             }
+            else if(type==='weapon')droppedWeapon(o,d);
             else if(type==='core')powerCore(o,t,v,d<35);
             else defence(o,t,v,d<35);
         }

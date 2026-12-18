@@ -23,7 +23,7 @@ function load(html){
         return gunzipSync(Buffer.from(html.slice(begin,end),'base64')).toString('utf8');
     }
     const sim=unpack('sim'),scene=unpack('scene');
-    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,encodeState,decodeState,createTrace,createLanes,createWayfinder,GUNS};')(),
+    return {...new Function(sim+'\nreturn {createSession,deployTeam,defenceObjects,encodeState,decodeState,createTrace,createLanes,createWayfinder,GUNS,AMMO,SHOP,reserve,FRAME_MAGIC};')(),
         world:JSON.parse(scene),simHash:hash(sim),sceneHash:hash(scene)};
 }
 
@@ -41,7 +41,7 @@ async function run(opt){
     assert(Number.isInteger(waves)&&waves>0);
     const lanes=game.createLanes();
     const peers=roles.map((role,id)=>({
-        id,role,drive:createPilot(lanes,game.createTrace(game.defenceObjects(game.world.objects)),id,4,game.createWayfinder,game.GUNS),seq:0,queue:[],frames:0
+        id,role,drive:createPilot(lanes,game.createTrace(game.defenceObjects(game.world.objects)),id,4,game),seq:0,queue:[],frames:0
     }));
     const online=()=>peers.filter(c=>c.ws);
     const wss=new WebSocketServer({host:'127.0.0.1',port:0,path:'/ws',perMessageDeflate:false,maxPayload:2048});
@@ -86,6 +86,7 @@ async function run(opt){
                 const msg=JSON.parse(data);
                 assert.equal(msg.op,'room',msg.text);
                 assert.equal(msg.id,c.id);
+                assert.equal(msg.protocol,game.FRAME_MAGIC);
                 c.room=msg.room;c.token=msg.token;
             }
             wake?.();
@@ -200,6 +201,7 @@ async function run(opt){
                     const q=previous.players[p.id];
                     travel[p.id]+=Math.hypot(p.x-q.x,p.z-q.z);
                     assert(Number.isFinite(p.hp+travel[p.id]+p.cash));
+                    assert(p.reserves.length===game.AMMO.length&&p.reserves.every(n=>Number.isSafeInteger(n)&&n>=0));
                 }
                 previous=v;
                 for(const e of v.events)if(e.id>seen){

@@ -3,11 +3,7 @@
 function createHorde(s) {
     const v = s.v, actors = s.enemies;
     const grid = createChaseGrid(s);
-    const size = [1, 1.07, .92, 1.34, 1.12, 1.04, 1.13, 1.18];
-    // Base health on Normal, before difficulty and survival growth.
-    const health = [90, 150, 135, 360, 195, 145, 130, 245];
-    const baseDamage = [8, 7, 11, 20, 8, 10, 23, 14];
-    const speed = [5.15, 4.6, 6.6, 5, 4.8, 6.3, 5.85, 4.45];
+    const bossHealth=1+.55*Math.max(0,v.players.filter(p=>!p.bot).length-1);
     const retargetRadius=10, retargetGain=3, retargetCooldown=3*60;
     // One 128 KiB table of linked-list heads, reused each simulation tick.
     // The 4 m cells wrap every 1024 m; queries check exact world coordinates.
@@ -19,6 +15,7 @@ function createHorde(s) {
     let hallPressure=0;
     v.roaming = v.roamKills = v.pursuing = v.pursuitKills = 0;
     v.acid=[];
+    v.boss=null;
 
     function index() {
         cells.fill(0);
@@ -169,9 +166,11 @@ function createHorde(s) {
 
     // Balance incoming packets between the available lanes. A block shifts
     // subsequent traffic towards a free approach without moving existing actors.
-    function choose(front) {
+    function choose(front,large) {
         let best = Infinity, result;
         for (const lane of routes[front]) {
+            // The first east fork starts beneath a 3.5 m canopy.
+            if (large && front===2 && lane.offset<0) continue;
             let cost = lane.count/lane.length * 5 + s.rand()*.45;
             if (lane.last >= 0) cost += Math.max(0, 1-(time-lane.last)*4);
             if (cost < best) {best = cost; result = lane;}
@@ -188,17 +187,18 @@ function createHorde(s) {
             growth = progress;
             const strength = [.75,1,1.23][v.difficulty] * (1 + .5*growth);
             const vitality = (1 + .3*v.difficulty) * (1 + .16*growth);
-            v.infectedHp = health.map(base => Math.round(base*vitality));
-            strikes = baseDamage.map(base => Math.round(base*strength));
+            v.infectedHp = INFECTED.map(t=>Math.round(t.hp*vitality*(isBoss(t.kind)?bossHealth:1)));
+            strikes = INFECTED.map(t=>Math.round(t.strike*strength));
         }
-        const hp = v.infectedHp[kind];
+        const hp=v.infectedHp[kind], type=INFECTED[kind];
+        const variation=kind===0 ? .12 : .06;
         const e = {id:++serial, x:0,y:0,z:0,yaw:0, vx:0,vy:0,vz:0, grounded:true,
-            hp, maxHp:hp, kind, strike:strikes[kind], scale:size[kind]*(.94 + .12*s.rand()),
+            hp, maxHp:hp, kind, strike:strikes[kind], scale:type.scale*(1+variation*(s.rand()-.5)),
             hit:0, attack:0, head:false, stun:0, repel:0, vault:0, next:-1,
             lane, roamer, d:distance, i:0, side:(s.rand()-.5)*.4, target:null, trail:null,
-            pace:speed[kind]*(.9 + .19*s.rand())*(1 + .2*growth),
+            pace:type.speed*(.9 + .19*s.rand())*(1 + .2*growth),
             delay:.45, wind:0, nav:null, special:null, readyAt:0, action:0, recover:0, mantle:null, crossing:null,
-            siege:false, scream:kind===1,
+            siege:false, scream:type.skill===1,
             climbing:null, tries:0, shiftX:0, shiftZ:0, home:0, px:0,pz:0, link:0,
             avoidX:0,avoidZ:0, wing:0, pursueAt:0, retargetAt:0};
         actors.push(e);
@@ -284,9 +284,18 @@ function createHorde(s) {
         index();
     }
 
+    // Put the boss at the head of the main column. Distribute the elites
+    // evenly across the wave, including packets sent together after a pause.
+    function waveKind(n,wave,quota) {
+        if (!n) return 0;
+        const count=Math.min(Math.floor(quota/10),Math.max(0,wave-2)*2);
+        const i=Math.round(n*count/quota);
+        if (i<Math.round((n+1)*count/quota))
+            return ELITES[((wave-3)*(wave-2)+i)%ELITES.length].kind;
+        return RUNNERS[Math.floor(s.rand()*RUNNERS.length)].kind;
+    }
     function send() {
         const quota = v.quota, wave = v.wave;
-        const interval = Math.max(17, 41 - wave*2 - v.difficulty*3);
         const groups = Math.min(6, 3 + Math.floor(wave/4));
         const gap = (Math.min(61, 23+quota*.032) / quota) * (v.xl ? .65 : 1);
         const wounded = v.players.filter(p => p.hp < 25).length;
@@ -297,8 +306,9 @@ function createHorde(s) {
                 flank = v.flank?.index ?? (v.front+1+Math.floor(s.rand()*3))%4;
                 s.emit({type:'note', text:'侧翼来袭 · '+FRONTS[flank]});
             }
-            const lane = choose(diverted ? flank : v.front);
-            const kind = (n+1)%interval === 0 ? 1 + Math.floor(s.rand()*(health.length-1)) : 0;
+            const boss=!n && wave%5===0;
+            const lane = choose(diverted ? flank : v.front,boss);
+            const kind = boss ? BOSSES[(wave/5-1)%BOSSES.length].kind : waveKind(n,wave,quota);
             // Stagger the vanguard behind cover. Move a packet down the lane
             // if a scavenger is standing in the usual spawning area.
             const e = spawn(lane, n < 14 ? lane.length * (.29 - n*.016) : 0, kind);
@@ -312,6 +322,10 @@ function createHorde(s) {
                 place(e);
             }
             e.yaw=lane.parts[e.i].yaw;
+            if (boss) {
+                v.boss={id:e.id,kind,hp:e.hp,maxHp:e.maxHp,at:v.time,front:lane.front};
+                s.emit({type:'boss',kind,eid:e.id,front:lane.front});
+            }
             if (n < 13) continue;
             const strain = wounded > v.players.length/2 ? 1.35 : 1;
             next += gap * strain * (frenzy > 0 ? .58 : 1) * (.8 + s.rand()*.4);
@@ -338,13 +352,17 @@ function createHorde(s) {
         }
         const before=e.hp;
         e.hp = Math.max(0, e.hp-amount);
+        if (v.boss?.id===e.id) {
+            if (e.hp>0) v.boss.hp=e.hp;
+            else v.boss=null;
+        }
         if (p?.hp>0 && p.charge<ULT_COST && source!=='ult') credit(p,before-e.hp);
         if (e.kind===7 && before>v.infectedHp[7]*.55 && e.hp<=v.infectedHp[7]*.55)
             s.emit({type:'crash',kind:7,x:e.x-.4*Math.sin(e.yaw),y:e.y+e.scale,z:e.z-.4*Math.cos(e.yaw)});
         e.hit = .18;
         if (e.roamer) e.roamer.alert=frame+240;
         if (e.hp > 0) {
-            if (direct && e.special && !e.special.launched && (e.kind===1 || head)) stagger(e,.82);
+            if (direct && e.special && !e.special.launched && !isBoss(e.kind) && (e.kind===1 || head)) stagger(e,.82);
             // A surviving victim can break off to retaliate. Automatic
             // turrets and chain damage must not reveal their owner's position.
             if (direct && !e.trail && !e.climbing && !e.roamer && !e.vault && !e.repel)
@@ -385,7 +403,7 @@ function createHorde(s) {
     }
     function joinPile(e) {
         const pile = piles[e.x < 0 ? 0 : 1];
-        if (time < pile.closed || (e.kind !== 5 && s.rand() > .56)) return;
+        if (isBoss(e.kind) || time < pile.closed || (e.kind !== 5 && s.rand() > .56)) return;
         let slot = -1;
         if (pile.slots !== 63 && e.kind !== 5) {
             if (!pile.slots) pile.until = time + 8;
@@ -465,7 +483,7 @@ function createHorde(s) {
     }
 
     function canTarget(e,p) {
-        return p.hp>0 && (!e.lane || active[p.id]<(e.kind ? 8 : 5));
+        return p.hp>0 && (!e.lane || active[p.id]<(isSpecial(e.kind) ? 8 : 5));
     }
     function canSeeTarget(e,p) {
         return p.y>=e.y-1.6 && s.clear(e,p) || canSeeOver(e,p);
@@ -482,7 +500,7 @@ function createHorde(s) {
         e.retargetAt=frame+retargetCooldown;
     }
     function acquire(e,attacker) {
-        let range2 = (attacker ? 22 : e.roamer ? 24 : e.kind ? 16 : 10)**2, found;
+        let range2 = (attacker ? 22 : e.roamer ? 24 : isBoss(e.kind) ? 20 : isElite(e.kind) ? 16 : 10)**2, found;
         for (const p of v.players) {
             if (attacker && p!==attacker) continue;
             if (!canTarget(e,p)) continue;
@@ -490,7 +508,8 @@ function createHorde(s) {
             if (d>=range2) continue;
             // Keep pressure on the objective. Runners already pounding it
             // react to contact and gunfire, while flankers hunt defenders.
-            if (e.siege && !attacker && d>2.6**2 && !e.wing && e.kind!==2 && e.kind!==4 &&
+            if (e.siege && !attacker && d>2.6**2 && !e.wing && !isBoss(e.kind) &&
+                INFECTED[e.kind].skill!==2 && INFECTED[e.kind].skill!==4 &&
                 !(d<8**2 && loud(p))) continue;
             if (e.roamer && frame>=e.roamer.alert) {
                 const ahead=(e.x-p.x)*Math.sin(e.yaw)+(e.z-p.z)*Math.cos(e.yaw);
@@ -568,14 +587,15 @@ function createHorde(s) {
     }
     function ready(e,p,d) {
         if (!e.grounded || e.wind>0 || e.attack>0 || frame<e.readyAt) return false;
-        const k=e.kind;
-        if (!(k===2 && d>=2.7 && d<=6.45 || k===3 && d>=3 && d<=12 ||
-              k===4 && d<=13 && v.acid.length<12 || k===6 && d<=2.25)) return false;
+        const k=INFECTED[e.kind].skill, boss=isBoss(e.kind);
+        if (!(k===2 && d>=(e.kind===2?2.7:1.8) && d<=6.45 || k===3 && d>=3 && d<=12 ||
+              k===4 && d<=(boss?19:13) && v.acid.length<12 ||
+              k===6 && d<=(boss?4.8:e.kind===17?3.1:2.25))) return false;
         if (Math.abs(p.y-e.y)>1.5 || !s.clear(e,p)) return false;
-        const wind=k===2?.31:k===3?.5:k===4?.68:.94;
+        const wind=k===2?(e.kind===18?.22:.31):k===3?.5:k===4?.68:.94;
         e.special={t:0,wind,x:p.x,y:p.y,z:p.z,d,dir:e.yaw};
         e.vx=e.vz=0;
-        e.readyAt=frame+(k===4?235:270);
+        e.readyAt=frame+(e.kind===18?130:boss?190:k===4?235:270);
         cue(e);
         return true;
     }
@@ -605,12 +625,18 @@ function createHorde(s) {
             const b=s.trace(x+dx,y+.45,z+dz,0,-1,0,.9);
             return Math.abs(a+b-.9)<.035 && Math.abs(a-b)<.56 ? a-b : 0;
         }
-        v.acid.push({sx,sy,sz,x,y,z,gx:slope(.5,0),gz:slope(0,.5),fired:v.time,land,end:land+2.7,r:2.55,next:land,strike:e.strike});
+        const swamp=e.kind===19;
+        v.acid.push({sx,sy,sz,x,y,z,gx:slope(.5,0),gz:slope(0,.5),fired:v.time,land,
+            end:land+(swamp?4.5:2.7),r:swamp?3.45:2.55,next:land,strike:e.strike});
     }
     function splash(at,r,damage) {
         for (const p of v.players)
             if (p.hp>0 && Math.abs(p.y-at.y)<1.65 && (p.x-at.x)**2+(p.z-at.z)**2<r*r && s.clear(at,p))
                 s.hurt(p,damage,at);
+    }
+    function slam(e,r) {
+        s.emit({type:'blast',pid:-1,x:e.x,y:e.y+.08,z:e.z,radius:r});
+        splash(e,r,e.strike);
     }
     function pools() {
         for (let i=v.acid.length-1;i>=0;i--) {
@@ -630,7 +656,7 @@ function createHorde(s) {
             t.push(e.x,e.y,e.z);
     }
     function perform(e,dt,factor) {
-        const m=e.special,k=e.kind;
+        const m=e.special,k=INFECTED[e.kind].skill,boss=isBoss(e.kind);
         m.t+=dt;
         const u=m.t/m.wind;
         if (k===1 || k===4 || k===6) {
@@ -638,16 +664,21 @@ function createHorde(s) {
             if (u<1) return;
             e.special=null;
             if (k===1) {
-                if(frenzy<=0) s.emit({type:'note',text:'呼号者惊动了尸群'});
-                frenzy=4;
+                if (boss) slam(e,7);
+                if(frenzy<=0) s.emit({type:'note',text:SPECIAL[e.kind]+'惊动了尸群'});
+                frenzy=Math.max(frenzy,boss?7:4);
                 for(const q of near(e.x,e.z,32)) if (q.roamer) q.roamer.alert=frame+240;
-            } else if (k===4) spit(e,m);
-            else {
+            } else if (k===4) {
+                spit(e,m);
+                // Each flank lob has its own arc and cover test.
+                if (boss) for (const off of [-4,4])
+                    spit(e,{...m,x:m.x+off*Math.cos(m.dir),z:m.z-off*Math.sin(m.dir),d:Math.hypot(m.d,off)});
+            } else if (e.kind===6) {
                 s.emit({type:'blast',pid:-1,eid:e.id,x:e.x,y:e.y+.75,z:e.z,radius:3.35});
                 splash(e,3.35,e.strike);
                 damage(e,e.hp,null);
                 return;
-            }
+            } else slam(e,boss?5.8:3.65);
             e.delay=.72;
             e.recover=.24;
             return;
@@ -668,7 +699,8 @@ function createHorde(s) {
         const victim=v.players.find(p=>p.hp>0 && Math.abs(p.y-e.y)<1.45 &&
             (p.x-e.x)**2+(p.z-e.z)**2<(leap?1.48:1.14)**2 && s.clear(e,p));
         if (!leap && !victim && !wall && t<span) return;
-        if (victim) s.hurt(victim,e.strike,e);
+        if (boss) slam(e,leap?3.8:3.1);
+        else if (victim) s.hurt(victim,e.strike,e);
         else if (!leap && wall) cue(e,'crash');
         e.delay=victim?1.45:.95;
         stagger(e,victim?.34:wall?1.18:.72);
@@ -843,11 +875,11 @@ function createHorde(s) {
         e.yaw = Math.atan2(-dx,-dz);
         if ((!e.nav || e.nav.direct && !e.nav.climb) && (frame+e.id)%6===0 &&
             !e.wind && e.attack<=0 && tryMantle(e,p,dx,dz,d)) return;
-        if (e.kind && ready(e,p,d)) return;
-        const reach=e.kind===3 ? 2.1 : 1.1+(e.id%7)*.09;
+        if (isSpecial(e.kind) && ready(e,p,d)) return;
+        const reach=isBoss(e.kind) ? 2.45 : e.kind===3 ? 2.1 : 1.1+(e.id%7)*.09;
         let speed=0;
         if (e.wind>0) {
-            e.wind -= dt;
+            e.wind = Math.max(0,e.wind-dt);
             if (e.wind<=0 && d<reach+.42 && Math.abs(p.y-e.y)<1.75 && s.clear(e,p)) {
                 s.hurt(p,e.kind===6 ? Math.ceil(e.strike*.4) : e.strike,e);
             }
@@ -883,10 +915,12 @@ function createHorde(s) {
     const heads=new Uint16Array(256*256);
     function separate() {
         heads.fill(0);
+        let boss;
         for (let i=0;i<actors.length;i++) {
             const e=actors[i];
             e.px=e.pz=0;
             if (e.hp<=0 || e.mantle || e.climbing && e.climbing.stage!==0 && e.climbing.stage!==4) continue;
+            if (v.boss && v.boss.id===e.id) boss=e;
             const x=Math.floor(e.x),z=Math.floor(e.z);
             for(let a=x;a<=x+1;a++) for(let b=z;b<=z+1;b++) {
                 let h=heads[bucket(a,b)];
@@ -905,6 +939,14 @@ function createHorde(s) {
             }
             const k=bucket(Math.floor(e.x+.5),Math.floor(e.z+.5));
             e.link=heads[k]; heads[k]=i+1;
+        }
+        // A single wider query keeps ordinary runners clear of the boss's
+        // shoulders without enlarging every pair search in a mass wave.
+        if (boss) for (const q of near(boss.x,boss.z,1.1)) {
+            if (q===boss || q.climbing || q.mantle || Math.abs(q.y-boss.y)>.68) continue;
+            const dx=q.x-boss.x,dz=q.z-boss.z,d=Math.hypot(dx,dz);
+            const f=.26*(1.1/Math.max(.01,d)-1);
+            q.px+=dx*f; q.pz+=dz*f;
         }
     }
 
@@ -930,9 +972,10 @@ function createHorde(s) {
                 e.x+=seg.dz*push; e.z-=seg.dx*push;
             }
             const ax=e.x-p.x,az=e.z-p.z,r=Math.sqrt(ax*ax+az*az);
-            if (r<.68) {
-                e.x=p.x+(r ? ax*.68/r : .68);
-                e.z=p.z+(r ? az*.68/r : 0);
+            const clearance=isSpecial(e.kind) ? .35+.32*e.scale : .68;
+            if (r<clearance) {
+                e.x=p.x+(r ? ax*clearance/r : clearance);
+                e.z=p.z+(r ? az*clearance/r : 0);
             }
         }
         if (e.target || e.trail || Math.abs(e.x-x)+Math.abs(e.z-z)>.025) {
@@ -980,9 +1023,9 @@ function createHorde(s) {
             if (e.wind>0) {
                 e.wind=Math.max(0,e.wind-dt);
                 if (!e.wind && close && v.gate>0) {
-                    const loss=[.65,.82,1][v.difficulty]*(e.kind===3 ? 3 : e.kind ? 1.5 : 1);
+                    const loss=[.65,.82,1][v.difficulty]*(isBoss(e.kind) ? 10 : e.kind===3 ? 3 : isElite(e.kind) ? 1.5 : 1);
                     v.gate=Math.max(0,v.gate-loss);
-                    if (v.time-v.coreHit>4) s.emit({type:'note',text:'供能核心遭到攻击'});
+                    if (!coreUnderAttack(v)) s.emit({type:'coreHit'});
                     v.coreHit=v.time;
                 }
             } else if (e.delay<=0) {
@@ -1090,20 +1133,25 @@ function createHorde(s) {
         }
         if (e.repel>0 || e.hp<=0) return;
         if (e.recover>0) {
-            e.action=(e.kind===1?3:6)+Math.min(.999,e.recover/.24);
+            const skill=INFECTED[e.kind].skill;
+            e.action=skill===6 ? 3.999 : (skill===1?3:6)+Math.min(.999,e.recover/.24);
             e.recover-=dt;
             return;
         }
         if (e.roamer && !e.trail) {stroll(e,dt,factor); return;}
         if (e.climbing) {climb(e,dt); return;}
-        if (e.scream && !e.vault && (e.target || e.d>=e.lane.length*.8 ||
+        if ((e.scream || e.kind===22 && frame>=e.readyAt && !e.wind && !e.attack) &&
+            !e.vault && (e.target || e.d>=e.lane.length*.8 ||
             (frame+e.id)%12===0 && v.players.some(p=>p.hp>0 && (p.x-e.x)**2+(p.z-e.z)**2<38**2 && s.clear(e,p)))) {
             e.scream=false;
+            e.readyAt=frame+600;
             e.special={t:0,wind:1.15};
             cue(e);
         }
         if (e.special) {perform(e,dt,factor); return;}
-        const pace=e.pace*factor*(frenzy>0 && !e.roamer ? 1.22 : 1)*(e.hit>.11 && e.kind!==3 ? .52 : 1);
+        const boss=isBoss(e.kind);
+        const pace=e.pace*factor*(frenzy>0 && !e.roamer ? 1.22 : 1)*
+            (boss ? (e.hp<e.maxHp/2 ? 1.2 : 1) : e.hit>.11 && e.kind!==3 ? .52 : 1);
         if (e.siege && !e.trail || e.target) {
             e.x+=Math.max(-.07,Math.min(.07,e.px));
             e.z+=Math.max(-.07,Math.min(.07,e.pz));
@@ -1122,7 +1170,7 @@ function createHorde(s) {
             if (seg?.links) branch(e,seg);
         }
         place(e);
-        if (v.guard>0 && e.d>=e.lane.length-6) {
+        if (v.guard>0 && !boss && e.d>=e.lane.length-6) {
             v.guard--;
             damage(e,e.hp,null);
             if (!(v.guard%6)) s.emit({type:'pulse',pid:-1,x:CORE.x,y:1,z:CORE.z,
@@ -1144,6 +1192,7 @@ function createHorde(s) {
     }
 
     function begin() {
+        v.boss=null;
         retain(()=>true);
         index();
         for (const group of routes) for (const lane of group) {
@@ -1198,7 +1247,8 @@ function createHorde(s) {
         const all=routes.flat();
         for (let i=0; i<n; i++) {
             const lane=all[i%all.length];
-            const e=spawn(lane,(lane.length-30)*s.rand(),i%59===58 ? 1+Math.floor(i/59)%(health.length-1) : 0);
+            const type=i%59===58 ? ELITES[Math.floor(i/59)%ELITES.length] : RUNNERS[i%RUNNERS.length];
+            const e=spawn(lane,(lane.length-30)*s.rand(),type.kind);
             e.yaw=lane.parts[e.i].yaw;
         }
         index();

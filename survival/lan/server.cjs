@@ -35,7 +35,7 @@ function loadGame(html) {
         if (start < 0 || first <= 0 || last < first) throw Error('断潮游戏包缺少 '+id);
         return gunzipSync(Buffer.from(html.slice(first,last),'base64')).toString('utf8');
     }
-    const api = new Function(unpack('sim')+'\nreturn {createSession,encodeState,deployTeam,GUNS,FRAME_MAGIC};')();
+    const api = new Function(unpack('sim')+'\nreturn {createSession,encodeState,deployTeam,GUNS,SHOP,FRAME_MAGIC};')();
     return {...api, world:JSON.parse(unpack('scene'))};
 }
 

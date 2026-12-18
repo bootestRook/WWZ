@@ -45,7 +45,7 @@ test('only designated upright partitions are cut, with no shared mutation betwee
 test('all twenty partitions pass a shot through a small breach and a standing player through a full upgrade',()=>{
     for (const tier of [0,2]) {
         const s=make(), p=s.v.players[0];
-        p.upgrades[2]=tier;
+        p.level=tier;
         for (const [id,o] of world.objects.entries()) {
             if (o.target?.kind!=='wall'||o.mat==='glass') continue;
             const [x,y,z]=o.m.slice(9), across=o.size[0]<o.size[2];
@@ -65,7 +65,7 @@ test('all twenty partitions pass a shot through a small breach and a standing pl
 test('one shell opens the ticket office and replays for a late client, worker reset restores the wall',()=>{
     const s=make(), p=s.v.players[0];
     Object.assign(p,{x:-53.61,y:.02,z:-57.5,yaw:0,pitch:-.134,grounded:true});
-    p.upgrades[2]=2;
+    p.level=2;
     const id=world.objects.findIndex(o=>o.id==='Terminal/Wall_0022');
     const ray=[p.x,1.05,p.z,0,0,-1,9];
     assert.equal(s.trace.shot(...ray),4.5);

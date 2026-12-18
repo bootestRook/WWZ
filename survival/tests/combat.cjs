@@ -5,15 +5,19 @@ const {readFileSync} = require('node:fs');
 const {join} = require('node:path');
 const {runInThisContext} = require('node:vm');
 const scripts = ['catalog.js','trace.js','combat.js'].map(f => readFileSync(join(__dirname,'../sim',f),'utf8'));
-const {createCombat,createTrace,predictTrigger,GUNS,ROLES} = runInThisContext('(()=>{' + scripts.join('\n') + '\nreturn {createCombat,createTrace,predictTrigger,GUNS,ROLES}})()');
+const {createCombat,createTrace,predictTrigger,GUNS,ROLES,reserve,weaponSlot,initTrigger,weaponConfig,
+    skillPower,skillCooldown,SKILL_POWER} = runInThisContext('(()=>{' + scripts.join('\n') +
+    '\nreturn {createCombat,createTrace,predictTrigger,GUNS,ROLES,reserve,weaponSlot,initTrigger,weaponConfig,'+
+    'skillPower,skillCooldown,SKILL_POWER}})()');
 
 function actor(role=0,id=0) {
     const gun = ROLES[role].weapon;
-    return {id,role,gun,primary:gun,ammo:GUNS[gun].mag,stock:GUNS[gun].stock,
+    return {id,role,gun,primary:gun,ammo:GUNS[gun].mag,
         x:0,y:0,z:0,yaw:0,pitch:0,vx:0,vz:0,grounded:true,hp:100,down:0,
         med:1,saves:0,shield:0,reload:0,buff:0,skill:0};
 }
 const foe = (z,x=0) => ({x,y:0,z,kind:0,scale:1,hp:100,hit:0,stun:0,yaw:Math.PI});
+const weapon = (gun,level=0,tree=0) => ({gun,ammo:GUNS[gun].mag,level,tree});
 function game(role) {
     const p = actor(role);
     const v = {players:[p],events:[],items:[],gate:100,phase:'wave'};
@@ -102,6 +106,15 @@ test('爬墙、翻越、扑跃、冲刺和吐息跟随头位，伏低时站姿�
         if (height<1.25) assert.equal(poseShot(e,0,1.55).hit,false,'站姿 '+action);
     }
 });
+test('撼地者和沉锚举臂后俯身砸地，头部命中跟随身高和动作降低',()=>{
+    for (const [kind,scale] of [[17,1.47],[24,2.18]]) {
+        const e={kind,scale,action:3.76};
+        assert.ok(poseShot(e,-.13,1.55,true).head);
+        e.action=3.999;
+        assert.ok(poseShot(e,.644,.76,true).head);
+        assert.equal(poseShot(e,0,1.55).hit,false);
+    }
+});
 test('爬出低洞的普通感染者贴地可爆头，起身前命中区不挡高处子弹',()=>{
     for (const scale of [.94,1.06]) {
         const e={kind:0,action:4.5,scale};
@@ -157,7 +170,7 @@ test('连发频率与时间一致，半自动按住只发一次，短按可缓�
     const {p,combat,tick,advance,shots} = game();
     advance(120,true);
     assert.equal(shots().length,Math.ceil(2/GUNS[0].interval));
-    combat.equip(p,3);
+    combat.equip(p,0,weapon(3));
     advance(30);
     advance(90,true);
     const count=shots().length;
@@ -211,14 +224,14 @@ test('换弹打断当帧恢复瞄准，保留备弹，按住连射也能主动�
     tick(['reload']);
     advance(16);
     combat.tick(p,{seq:17,actions:['fire'],aim:true,fire:true},1/60);
-    assert.deepEqual([p.reload,p.aim,p.ammo,p.stock],[0,true,4,GUNS[0].stock]);
+    assert.deepEqual([p.reload,p.aim,p.ammo,reserve(p)],[0,true,4,GUNS[0].stock]);
     assert.equal(shots()[0].seq,17);
     advance(5,true);
     tick(['reload'],true);
     assert.ok(p.reload>0);
     assert.equal(shots().length,1);
     tick(['melee']);
-    assert.deepEqual([p.reload,p.ammo,p.stock],[0,4,GUNS[0].stock]);
+    assert.deepEqual([p.reload,p.ammo,reserve(p)],[0,4,GUNS[0].stock]);
     tick(['fire']);
     advance(35);
     assert.equal(shots().length,1);
@@ -234,7 +247,7 @@ test('换弹末段点按将请求保留到装填完成，不退回旧弹匣',()=
         assert.equal(shots().length,0);
         advance(12);
         assert.equal(shots().length,1);
-        assert.deepEqual([p.ammo,p.stock],[GUNS[0].mag-1,GUNS[0].stock-(GUNS[0].mag-ammo)]);
+        assert.deepEqual([p.ammo,reserve(p)],[GUNS[0].mag-1,GUNS[0].stock-(GUNS[0].mag-ammo)]);
     }
 });
 test('慢速枪的剩余间隔不能靠换枪或装填打断缩短，首发输入不丢失', () => {
@@ -255,22 +268,22 @@ test('慢速枪的剩余间隔不能靠换枪或装填打断缩短，首发输�
 test('空弹匣装填期间点按不能刷弹，仅尾段输入能在完成当帧开火', () => {
     const {p,tick,advance,shots}=game();
     p.ammo=0;
-    p.stock=3;
+    p.reserves[GUNS[p.gun].ammoType]=3;
     tick();
     tick(['fire']);
     advance(100);
-    assert.deepEqual([p.ammo,p.stock,shots().length],[0,3,0]);
+    assert.deepEqual([p.ammo,reserve(p),shots().length],[0,3,0]);
     tick(['fire']);
     advance(5);
-    assert.deepEqual([p.ammo,p.stock,shots().length],[0,3,0]);
+    assert.deepEqual([p.ammo,reserve(p),shots().length],[0,3,0]);
     tick();
-    assert.deepEqual([p.ammo,p.stock,p.reload,shots().length],[2,0,0,1]);
+    assert.deepEqual([p.ammo,reserve(p),p.reload,shots().length],[2,0,0,1]);
     advance(40);
     assert.equal(shots().length,1);
 });
 test('重放快照与主机逐帧一致，包含技能加速、切枪、近战和换弹', () => {
     const {p,combat,shots}=game();
-    let replica={...p};
+    let replica=structuredClone(p);
     const events={0:['skill','fire'],35:['reload'],40:['fire'],62:['swap','fire'],
         97:['reload'],115:['fire'],149:['melee'],165:['primary'],268:['swap']};
     for(let seq=0;seq<500;seq++) {
@@ -285,7 +298,7 @@ test('重放快照与主机逐帧一致，包含技能加速、切枪、近战�
 test('换弹完成才扣备弹，切换和换购保留另一把的库存，补给仅消耗一次', () => {
     const {p,combat,tick,advance} = game();
     p.ammo=4;
-    p.stock=6;
+    p.reserves[GUNS[p.gun].ammoType]=6;
     tick(['reload']);
     advance(20);
     assert.ok(p.reload>0);
@@ -293,22 +306,65 @@ test('换弹完成才扣备弹，切换和换购保留另一把的库存，补�
     assert.equal(p.reload,0);
     assert.equal(p.gun,5);
     p.ammo=1;
-    p.stock=2;
+    p.reserves[GUNS[p.gun].ammoType]=2;
     tick(['primary']);
-    assert.deepEqual([p.ammo,p.stock],[4,6]);
+    assert.deepEqual([p.ammo,reserve(p)],[4,6]);
     tick(['reload']);
     advance(150);
-    assert.deepEqual([p.ammo,p.stock],[10,0]);
+    assert.deepEqual([p.ammo,reserve(p)],[10,0]);
     tick(['swap']);
-    combat.equip(p,2);
+    combat.equip(p,0,weapon(2));
     assert.equal(p.gun,2);
     tick(['swap']);
-    assert.deepEqual([p.gun,p.ammo,p.stock],[5,1,2]);
+    assert.deepEqual([p.gun,p.ammo,reserve(p)],[5,1,2]);
     tick(['swap']);
     assert.equal(combat.refill(p),true);
     assert.equal(combat.refill(p),false);
     tick(['swap']);
-    assert.deepEqual([p.ammo,p.stock],[GUNS[5].mag,GUNS[5].stock]);
+    assert.deepEqual([p.ammo,reserve(p)],[GUNS[5].mag,GUNS[5].stock]);
+});
+test('飞鱼和微光共用轻型弹，分别装填，队伍补给保留超额储备',()=>{
+    const {p,combat,tick,advance}=game(1);
+    const total=GUNS[1].stock+GUNS[5].stock;
+    assert.equal(reserve(p),total);
+    p.ammo-=3;
+    p.otherAmmo-=2;
+    tick(['reload']);
+    advance(100);
+    tick(['secondary']);
+    assert.deepEqual([p.ammo,reserve(p)],[10,total-3]);
+    tick(['reload']);
+    advance(100);
+    assert.equal(reserve(p,1),total-5);
+    assert(combat.refill(p));
+    assert.equal(reserve(p),total);
+    p.reserves[GUNS[5].ammoType]+=500;
+    p.ammo=1;
+    assert(combat.refill(p));
+    assert.deepEqual([p.ammo,reserve(p)],[12,total+500]);
+    assert(!combat.refill(p));
+});
+test('同款枪分别保留弹匣、等级和天赋，空槽跳过切换，空手仅可近战或施放技能',()=>{
+    const {p,combat,tick,advance,shots,v}=game();
+    p.ammo=3;
+    const spare={gun:0,ammo:7,level:9,tree:15};
+    combat.equip(p,1,spare);
+    const stock=p.reserves.slice();
+    tick(['primary']);
+    assert.deepEqual(weaponSlot(p,0),{gun:0,ammo:3,level:0,tree:0});
+    assert.deepEqual(weaponSlot(p,1),spare);
+    tick(['reload']);
+    assert(p.reload>0);
+    combat.equip(p,0,null);
+    tick(['swap','primary']);
+    assert.deepEqual([p.slot,p.gun,p.ammo,p.level,p.tree,p.reload],[1,0,7,9,15,0]);
+    combat.equip(p,1,null);
+    combat.tick(p,{aim:true,fire:true,actions:['reload','swap','skill','melee']},1/60);
+    advance(100,true);
+    assert.deepEqual([p.slot,p.gun,p.ammo,p.level,p.tree,p.otherTree,p.aim,p.reload],[0,-1,0,0,0,0,false,0]);
+    assert(p.skill>0 && v.events.some(e=>e.type==='melee' && e.quick));
+    assert.equal(shots().length,0);
+    assert.deepEqual(p.reserves,stock);
 });
 test('空弹匣自动装填，散射每次只消耗一发并发出一次反馈', () => {
     const {p,s,tick,shots,advance} = game(4);
@@ -322,34 +378,34 @@ test('空弹匣自动装填，散射每次只消耗一发并发出一次反馈',
     advance(36);
     assert.ok(p.reload>0);
     advance(145);
-    assert.equal(p.stock,GUNS[2].stock-p.ammo);
+    assert.equal(reserve(p),GUNS[2].stock-p.ammo);
     assert.equal(p.ammo,GUNS[2].mag);
 });
 test('碎浪每发同帧开始单发装填，按住不会连发，连续点按也只能在装填后开火',()=>{
     for(const spam of [false,true]) {
         const {p,v,combat,shots}=game(4);
         assert.equal(p.ammo,1);
-        p.stock=2;
+        p.reserves[GUNS[p.gun].ammoType]=2;
         const frames=Math.round(GUNS[2].reload*60);
         assert.equal(frames,144);
         for(let seq=0;seq<=frames*3;seq++){
             combat.tick(p,{seq,fire:true,actions:spam?['fire','reload']:[]},1/60);
-            if(seq===0)assert.deepEqual([p.ammo,p.stock,p.reload],[0,2,2.4]);
-            if(seq<frames)assert.equal(p.stock,2);
+            if(seq===0)assert.deepEqual([p.ammo,reserve(p),p.reload],[0,2,2.4]);
+            if(seq<frames)assert.equal(reserve(p),2);
         }
         assert.deepEqual(shots().map(e=>e.seq),spam?[0,144,288]:[0]);
         assert.equal(v.events.filter(e=>e.type==='reload').length,spam?2:1);
-        assert.deepEqual([p.ammo,p.stock,p.reload],spam?[0,0,0]:[1,1,0]);
+        assert.deepEqual([p.ammo,reserve(p),p.reload],spam?[0,0,0]:[1,1,0]);
     }
 });
 test('碎浪中途切手枪可立即拔枪反击，补给和快速近战不能绕过重新装填',()=>{
     const {p,combat,tick,shots,advance}=game(4);
-    p.stock=1;
+    p.reserves[GUNS[p.gun].ammoType]=1;
     tick(['fire']);
     advance(40);
     const left=p.reload;
     assert(combat.refill(p));
-    assert.deepEqual([p.reload,p.ammo,p.stock],[left,0,GUNS[2].stock]);
+    assert.deepEqual([p.reload,p.ammo,reserve(p)],[left,0,GUNS[2].stock]);
     tick(['secondary','fire']);
     advance(13);
     assert.deepEqual(shots().map(e=>e.gun),[2,5]);
@@ -363,11 +419,12 @@ test('碎浪中途切手枪可立即拔枪反击，补给和快速近战不能�
     advance(50);
     assert(p.reload>0 && !p.ammo);
     advance(144);
-    assert.deepEqual([p.ammo,p.stock,shots().length],[1,GUNS[2].stock-1,2]);
+    assert.deepEqual([p.ammo,reserve(p),shots().length],[1,GUNS[2].stock-1,2]);
 });
 test('疾风只加速碎浪的实际装填，末段点按保留一次，不叠加射速冷却',()=>{
     const {p,combat,tick,shots,advance}=game();
-    combat.equip(p,2);
+    combat.equip(p,0,weapon(2));
+    combat.refill(p);
     advance(15);
     tick(['skill','fire']);
     advance(80);
@@ -376,7 +433,7 @@ test('疾风只加速碎浪的实际装填，末段点按保留一次，不叠�
     assert.equal(shots().length,1);
     tick();
     assert.equal(shots().length,2);
-    assert.deepEqual([p.ammo,p.stock,p.reload],[0,23,2.4]);
+    assert.deepEqual([p.ammo,reserve(p),p.reload],[0,23,2.4]);
 });
 test('近卫横扫只打前方、同层、无遮挡的最近七人，按住不重复挥击',()=>{
     const {p,s,v,tick,advance,shots}=game(6);
@@ -394,14 +451,14 @@ test('近卫横扫只打前方、同层、无遮挡的最近七人，按住不�
     assert(hits[0].kill && hits[0].hit && !hits[0].quick && side.hp<=0);
     assert(miss.every(e=>e.hp>=100 && !e.stun));
     assert(line.slice(0,6).every(e=>e.hp===14 && e.stun>0));
-    assert.deepEqual([p.ammo,p.stock,p.reload,shots().length],[0,0,0,0]);
+    assert.deepEqual([p.ammo,reserve(p),p.reload,shots().length],[0,0,0,0]);
     tick(['fire']);
     assert(line.slice(0,6).every(e=>e.hp<=0));
 });
 test('先锋电锯窄弧持续接触，贴身两人受伤，松开即停，交互与倒地期间不切割',()=>{
     const {p,v,s,combat,tick,advance,shots}=game(5);
     assert.equal(p.gun,7);
-    p.upgrades[p.gun]=1;
+    p.level=1;
     const a={...foe(-1),id:1,hp:900},b={...foe(-1.3,.1),id:2,hp:900};
     const ignored=[foe(-1.8),foe(-1,1),foe(-2),foe(1),foe(-.8)];
     s.clear=(_,e)=>e!==ignored[4];
@@ -431,18 +488,14 @@ test('近战与副手切换仅交换两个槽，换武器不继承挥击动作�
             if(seq===36)assert.deepEqual([p.gun,p.swing,p.ammo,p.otherAmmo],[gun,0,0,11]);
             if(p.gun===gun)assert(!p.aim && !p.reload);
         }
-        assert.deepEqual([p.gun,p.ammo,p.stock,shots().length],[5,11,96,1]);
+        assert.deepEqual([p.gun,p.ammo,reserve(p),shots().length],[5,11,96,1]);
     }
 });
 test('普通和千人潮的满血首目标按实际开火次数击倒，连锁不重复伤害首目标',()=>{
     function count(gun,hp,tier,surge) {
         const {p,v,s,combat,tick,advance,shots}=game();
         v.surge=surge;
-        if(gun===5) tick(['secondary']);
-        else {
-            combat.equip(p,gun);
-            p.upgrades[gun]=tier;
-        }
+        combat.equip(p,gun===5 ? 1 : 0,weapon(gun,tier));
         advance(20);
         p.pitch=Math.atan2(1-1.66,5);
         const target={...foe(-5),hp,id:1};
@@ -460,14 +513,14 @@ test('普通和千人潮的满血首目标按实际开火次数击倒，连锁�
         const counts=(hp,tier)=>GUNS.slice(0,6).map((_,gun)=>count(gun,hp,tier,surge));
         assert.deepEqual(counts(90,0),[3,4,1,2,3,4]);
         assert.deepEqual(counts(104,0),[4,5,1,2,3,4]);
-        assert.deepEqual(counts(90,2),[2,3,1,1,2,4]);
+        assert.deepEqual(counts(90,2),[2,3,1,1,2,3]);
     }
 });
 test('非散射武器爆头能击倒满级普通感染者，对特殊感染者沿用独立倍率',()=>{
     for(const gun of [0,1,3,4,5]) for(const kind of [0,3]){
         const {p,s,combat,tick,advance,shots}=game();
         if(gun===5) tick(['secondary']);
-        else combat.equip(p,gun);
+        else combat.equip(p,0,weapon(gun));
         advance(20);
         p.pitch=Math.atan2(1.49-1.66,5-.345);
         const target={...foe(-5),hp:kind?360:104,kind,id:1};
@@ -484,7 +537,7 @@ test('六米密集队列，碎浪初始近爆伤而不清场，强化后逐级�
         v.time=2;
         v.surge=surge;
         s.rand=()=>turn/64;
-        p.upgrades[2]=tier;
+        p.level=tier;
         p.pitch=Math.atan2(1-1.66,distance);
         for(let row=0;row<5;row++) for(let col=-3;col<=3;col++) {
             s.enemies.push({...foe(-distance-.72*row,.64*col),hp:90,id:s.enemies.length+1});
@@ -513,9 +566,8 @@ test('六米密集队列，碎浪初始近爆伤而不清场，强化后逐级�
 test('非散射武器穿透按顺序衰减，初始重型不秒杀，精确与重型升级后可贯穿队列',()=>{
     const line=(gun,tier)=>{
         const {p,s,combat,tick}=game();
-        combat.equip(p,gun);
+        combat.equip(p,0,weapon(gun,tier));
         p.fireDelay=0;
-        p.upgrades[gun]=tier;
         p.pitch=-.105;
         for(const d of [5,7,9,11,13])s.enemies.push({...foe(-d),id:d,hp:90});
         tick(['fire']);
@@ -531,6 +583,123 @@ test('非散射武器穿透按顺序衰减，初始重型不秒杀，精确与�
         if(gun===4)assert(base[0]*2<90 && max[0]*2>=90);
         if(gun===3)assert.equal(max.filter(d=>d>=90).length,4);
     }
+});
+test('八种武器升至十级后仍按自身等级造成伤害，散射每级均有有效爆点',()=>{
+    for (const [gun,g] of GUNS.entries()) {
+        let last=0;
+        for (let level=0;level<10;level++) {
+            const {p,s,tick,shots,combat,advance}=game();
+            combat.equip(p,0,weapon(gun,level));
+            advance(14);
+            const target={...foe(g.melee ? -1.2 : -4),id:1,hp:10000};
+            s.enemies.push(target);
+            p.pitch=-.18;
+            tick(['fire']);
+            const damage=10000-target.hp;
+            assert(Number.isFinite(damage) && damage>last,g.name+' '+(level+1));
+            last=damage;
+            if(g.blast) {
+                const [shot]=shots();
+                assert(shot.splash && shot.blast[3]>0);
+                assert.equal(shot.blast[3],g.blast[level].radius);
+            } else assert.equal(damage,g.damage[level]);
+        }
+    }
+});
+test('十级穿透维持三档衰减，千人潮脉冲按最高档结算',()=>{
+    const {p,s,v,tick}=game(2);
+    p.level=9;
+    p.pitch=-.09;
+    v.surge=true;v.time=1;
+    const front={...foe(-6),hp:1000},rear={...foe(-8),hp:1000},side={...foe(-6,4),hp:1000};
+    s.enemies.push(front,rear,side);
+    tick(['fire']);
+    const damage=GUNS[p.gun].damage[9];
+    assert.equal(front.hp,1000-damage);
+    assert(Math.abs(rear.hp-(1000-damage*.94-112))<1e-6);
+    assert.equal(side.hp,888);
+});
+
+test('各武器三条满天赋路线对普通、精英和首领结算实伤，快速近战不借用枪械加成',()=>{
+    for(const gun of GUNS.keys())for(const tree of [15,15<<4,15<<8]){
+        const item=weapon(gun,9,tree),g=weaponConfig(item);
+        function hit(kind,head=false,quick=false){
+            const {p,s,tick,combat,advance}=game();
+            combat.equip(p,0,item);
+            advance(14);
+            p.pitch=head ? -.045 : -.18;
+            // The side target receives only splash, never a pellet.
+            const at=(z,x)=>({...foe(z,x),kind,hp:10000,id:x?2:1});
+            const front=at(g.melee||quick ? -1.2 : -4,0),side=at(-4,1.6);
+            s.enemies.push(front,side);
+            tick([quick ? 'melee' : 'fire']);
+            assert(front.hp<10000 && Number.isFinite(front.hp));
+            return [10000-front.hp,10000-side.hp];
+        }
+        const [normal,blast]=hit(0);
+        if(g.blast)assert(blast>0);
+        else assert(Math.abs(normal-g.damage[9])<1e-6);
+        for(const kind of [1,22]){
+            const [direct,splash]=hit(kind);
+            assert(Math.abs(direct-normal*g.specialDamage)<1e-6,g.name+' '+tree);
+            assert(Math.abs(splash-blast*g.specialDamage)<1e-6);
+            if(!g.melee && !g.blast) {
+                const [head]=hit(kind,true);
+                assert(Math.abs(head-direct*2.6*g.headDamage)<1e-6);
+            }
+        }
+        if(!g.melee)assert.deepEqual(hit(22,false,true),[58,0]);
+    }
+});
+
+test('突袭天赋与换弹训练、疾风叠加，连射与切枪逐帧重放一致',()=>{
+    const {p,combat,advance,shots}=game();
+    p.ranks.reload=3;
+    combat.equip(p,1,weapon(5,9,15));
+    combat.equip(p,0,weapon(0,9,15<<4));
+    advance(14);
+    p.ammo=1;
+    const replica=structuredClone(p);
+    function step(actions=[],fire=false){
+        const input={actions,fire};
+        predictTrigger(replica,input,1/60);
+        combat.tick(p,input,1/60);
+        assert.deepEqual(replica,p);
+    }
+    step(['skill','reload']);
+    // Reload takes 1.5 seconds before personal training and the active buff.
+    assert.equal(p.reload,1.5);
+    for(let i=0;i<36;i++)step();
+    assert.equal(p.ammo,1);
+    step();
+    assert.equal(p.ammo,30);
+    for(let i=0;i<30;i++)step([],true);
+    assert.equal(shots().length,11);
+    step(['swap']);
+    assert.deepEqual([p.gun,p.tree,p.otherTree],[5,15,15<<4]);
+});
+
+test('贯通增穿透，集束增弹丸，横扫扩展命中范围与目标上限',()=>{
+    const rifle=game(2);
+    rifle.p.level=9;
+    rifle.p.tree=15<<4;
+    rifle.p.pitch=-.09;
+    for(let i=0;i<10;i++)rifle.s.enemies.push({...foe(-5-i),id:i});
+    rifle.tick(['fire']);
+    assert.equal(rifle.s.enemies.filter(e=>e.hp<100).length,9);
+    const shotgun=game(4);
+    shotgun.p.level=9;
+    shotgun.p.tree=15<<4;
+    shotgun.p.pitch=-.18;
+    shotgun.s.enemies.push({...foe(-4),hp:10000,id:1});
+    shotgun.tick(['fire']);
+    assert.equal(shotgun.shots()[0].impacts[4]>>2,15);
+    const club=game(6);
+    club.p.level=9;
+    club.p.tree=15;
+    for(let i=0;i<16;i++)club.s.enemies.push({...foe(-2.8-i*.01),id:i});
+    club.tick(['fire']);
+    assert.equal(club.s.enemies.filter(e=>e.hp<100).length,15);
 });
 
 test('碎浪打墙产生单一爆点，近侧受伤，墙后和半径外无伤，空射不引爆',()=>{
@@ -615,6 +784,7 @@ test('双线千人潮中电脑队友每 1.5 秒至多连锁八人，真人维持
 test('医疗兵救起倒地队友，不能复活已出局队员或重复消耗冷却与物资', () => {
     const {p,v,tick} = game(1);
     const down=actor(2,1), dead=actor(3,2);
+    initTrigger(down);initTrigger(dead);
     v.players.push(down,dead);
     tick(['skill','med']);
     assert.equal(p.med,1);
@@ -641,12 +811,14 @@ test('突击、补给、工程和护盾技能效果与失败时冷却', () => {
     a.advance(72);
     assert.equal(a.p.ammo,GUNS[0].mag);
     const b=game(2), ally=actor(1,1);
+    initTrigger(ally);
     b.v.players.push(ally);
     b.tick(['skill']);
     assert.equal(b.p.skill,0);
-    ally.stock=0;
+    const supply=reserve(ally);
+    ally.reserves[GUNS[ally.gun].ammoType]=0;
     b.tick(['skill']);
-    assert.equal(ally.stock,GUNS[ally.gun].stock);
+    assert.equal(reserve(ally),supply);
     const c=game(3);
     c.v.gate=70;
     c.v.items.push({hp:12,maxHp:100},{hp:0,maxHp:100});
@@ -676,5 +848,252 @@ test('区域伤害、近战与无人机均受遮挡限制', () => {
             assert.equal(shots()[0].drone,true);
             assert.equal(p.ammo,GUNS[p.gun].mag);
         }
+    }
+});
+
+test('疾风逐级叠加个人换弹训练，主机与重放在相同帧完成装填',()=>{
+    for (let rank=0;rank<10;rank++) {
+        const {p,combat}=game(0);
+        p.ranks.skill=rank;
+        p.ranks.reload=3;
+        p.ammo=1;
+        const replica=structuredClone(p);
+        const step=actions=>{
+            const input={actions};
+            predictTrigger(replica,input,1/60);
+            combat.tick(p,input,1/60);
+            assert.deepEqual(replica,p);
+        };
+        step(['skill','reload']);
+        assert.equal(p.buff,10+rank);
+        assert(Math.abs(p.skill-28*(1-.02*rank))<1e-6);
+        // 1.8 seconds / (1.45 × 1.7) takes 44 simulation ticks.
+        for(let i=0;i<43;i++)step([]);
+        assert(p.reload>0 && p.ammo===1);
+        step([]);
+        assert.deepEqual([p.ammo,reserve(p),p.reload],[30,211,0]);
+    }
+});
+
+test('医疗包与群疗各按受益人生命上限结算，满血不消耗物品或冷却',()=>{
+    for (const [rank,amount] of [75,95,115,135].entries()) {
+        const {p,tick}=game(0);
+        p.ranks.health=3;
+        p.ranks.medicine=rank;
+        p.med=3;
+        p.hp=10;
+        tick(['med']);
+        assert.equal(p.hp,10+amount);
+        p.hp=140;
+        tick(['med']);tick(['med']);
+        assert.deepEqual([p.hp,p.med],[175,1]);
+    }
+    for (const rank of [1,9]) {
+        const {p,v,tick}=game(1);
+        const mate=actor(0,1);
+        initTrigger(mate);
+        v.players.push(mate);
+        p.ranks.skill=rank;
+        mate.ranks.health=3;
+        p.hp=80;
+        mate.hp=10;
+        tick(['skill']);
+        assert.deepEqual([p.hp,mate.hp],[100,rank===1 ? 75 : 155]);
+        p.skill=0;
+        mate.hp=150;
+        tick(['skill']);
+        assert.equal(mate.hp,175);
+        p.skill=0;
+        tick(['skill']);
+        assert.equal(p.skill,0);
+    }
+});
+
+test('升级补给合计共用弹种的基础储备，保留额外购买的弹药',()=>{
+    for (const rank of [1,9]) {
+        const {p,v,tick}=game(2);
+        const mate=actor(1,1);
+        initTrigger(mate);
+        v.players.push(mate);
+        p.ranks.skill=rank;
+        p.reserves[GUNS[p.gun].ammoType]=900;
+        tick(['skill']);
+        assert.deepEqual([reserve(p),reserve(p,5),reserve(mate)],
+            rank===1 ? [900,106,423] : [900,183,730]);
+        assert(p.skill>0);
+        p.skill=0;
+        tick(['skill']);
+        assert.equal(p.skill,0);
+    }
+});
+
+test('抢修、震荡、护甲、破围和无人机分别使用当前职业强化值',()=>{
+    for(const rank of [1,9]) {
+        for(const role of [3,4,5,6,7]) {
+            const {p,s,v,tick,shots}=game(role);
+            p.ranks.skill=rank;
+            const target={...foe(-3),hp:1000};
+            s.enemies.push(target);
+            v.gate=35;
+            tick(['skill']);
+            assert(p.skill>0,ROLES[role].name);
+            if(role===3)assert.equal(v.gate,rank===1 ? 60 : 100);
+            if(role===4) {
+                const {x,y,z}=v.events.find(e=>e.type==='blast');
+                const distance=Math.hypot(x,1-y,target.z-z);
+                assert(Math.abs(1000-target.hp+15*distance-(rank===1 ? 280 : 640))<1e-6);
+            }
+            if(role===5) {
+                assert.equal(p.shield,rank===1 ? 120 : 280);
+                assert.equal(p.shieldMax,p.shield);
+                p.skill=0;p.shield=330;p.shieldMax=360;
+                tick(['skill']);
+                assert.deepEqual([p.shield,p.shieldMax,p.skill],[330,360,0]);
+            }
+            if(role===6)assert.deepEqual([target.hp,target.stun],[rank===1 ? 862 : 686,1.25]);
+            if(role===7)assert.deepEqual([p.buff,shots()[0].drone],[rank===1 ? 21 : 29,true]);
+        }
+    }
+});
+
+function trained(role,tree) {
+    const g=game(role),p=g.p;
+    p.ranks.skill=9;
+    p.skillTree=tree;
+    // Check the simulation against the actual nodes shown to the player.
+    const path=SKILL_POWER[role].paths.find(path=>path.mask===tree),bonus={};
+    for(const n of path.nodes)bonus[n.stat]=(bonus[n.stat]??0)+n.value;
+    const power=[19,145,190,65,640,280,314,29][role]+(bonus.boost??0);
+    assert.equal(skillPower(p),power);
+    assert.equal(skillCooldown(p),ROLES[role].cool*(82-(bonus.cooldown??0))/100);
+    return {...g,power,bonus};
+}
+const fullPaths=[15,15<<4,15<<8];
+test('疾风进阶的射速与换弹加成叠加武器天赋，逐帧预测与主机一致',()=>{
+    for(const path of fullPaths) {
+        const {p,combat,power,bonus,shots}=trained(0,path);
+        p.tree=15<<4;p.level=9;p.ammo=3;p.ranks.reload=3;
+        const replica=structuredClone(p);
+        function step(actions=[],fire=false) {
+            const input={actions,fire};
+            predictTrigger(replica,input,1/60);
+            combat.tick(p,input,1/60);
+            assert.deepEqual(replica,p);
+        }
+        step(['skill','reload']);
+        assert.deepEqual([p.buff,p.skill],[power,skillCooldown(p)]);
+        const frames=Math.ceil(90/(1.45*1.7*(1+(bonus.reload??0)/100)));
+        for(let i=1;i<frames;i++)step();
+        assert.equal(p.ammo,3);
+        step();
+        assert.equal(p.ammo,30);
+        for(let i=0;i<30;i++)step([],true);
+        // The first shot is immediate, the last input arrives 29 ticks later.
+        assert.equal(shots().length,1+Math.floor(29/60*1.3*(1+(bonus.rate??0)/100)/(.1*.62)));
+    }
+});
+
+test('医疗、补给、抢修、护甲天赋按每位队员结算，队友受益也会触发冷却',()=>{
+    for(const role of [1,2,3,5])for(const path of fullPaths){
+        const {p,v,tick,power,bonus:b}=trained(role,path);
+        const ally=actor(0,1),down=actor(2,2),dead=actor(1,3);
+        for(const q of [ally,down,dead])initTrigger(q);
+        v.players.push(ally,down,dead);
+        ally.ranks.health=down.ranks.health=3;
+        ally.hp=5;down.hp=dead.hp=0;down.down=10;
+        p.hp=20;
+        p.med=3;
+        v.gate=1;
+        v.items.push({hp:5,maxHp:100});
+        tick(['skill']);
+        assert.equal(p.skill,skillCooldown(p));
+        assert.deepEqual([dead.hp,dead.shield,dead.med],[0,0,1]);
+        assert.equal(ally.shield,b.shield??b.share??0);
+        if(role===1){
+            assert.equal(ally.hp,Math.min(175,5+power));
+            assert.deepEqual([down.hp,down.shield,down.down],[Math.min(175,45+(b.revive??0)),b.shield??0,0]);
+        }else if(role===2){
+            assert.equal(reserve(ally),Math.ceil(240*power/100));
+            assert.deepEqual([ally.med,p.med],[Math.min(3,1+(b.med??0)),3]);
+        }else if(role===3){
+            assert.equal(v.gate,Math.min(100,1+power));
+            assert.equal(v.items[0].hp,Math.min(100,55+(b.repair??0)));
+        }else {
+            assert.equal(p.shield,power);
+            assert.equal(p.hp,Math.min(100,20+(b.heal??0)));
+        }
+        if(b.shield || b.share){
+            // Leave only the teammate's shield depleted.
+            for(const q of [p,ally,down]){
+                q.hp=q===p ? 100 : 175;
+                q.med=3;
+                q.shield=600;
+            }
+            v.gate=v.items[0].hp=100;
+            ally.shield=0;p.skill=0;
+            tick(['skill']);
+            assert.equal(p.shield,600);
+            assert.equal(ally.shield,b.shield??b.share);
+            assert(p.skill>0);
+            p.skill=0;
+            tick(['skill']);
+            assert.equal(p.skill,0);
+        }
+    }
+});
+
+test('只有医疗包或自疗能生效时也能施放，全部满额后不消耗冷却',()=>{
+    const supply=trained(2,15);
+    supply.p.reserves.fill(9999);
+    supply.p.med=2;
+    supply.tick(['skill']);
+    assert.equal(supply.p.med,3);
+    assert(supply.p.reserves.every(n=>n===9999));
+    const armor=trained(5,15<<8);
+    armor.p.shield=armor.p.shieldMax=500;
+    armor.p.ranks.health=3;
+    armor.p.hp=60;
+    armor.tick(['skill']);
+    assert.deepEqual([armor.p.hp,armor.p.shield],[175,500]);
+    for(const {p,tick} of [supply,armor]){
+        assert.equal(p.skill,skillCooldown(p));
+        p.skill=0;
+        tick(['skill']);
+        assert.equal(p.skill,0);
+    }
+});
+
+test('震荡与破围天赋按范围命中，不延长首领震慑，事件携带真实半径和职业',()=>{
+    for(const role of [4,6])for(const path of fullPaths){
+        const {p,s,v,tick,power,bonus:b}=trained(role,path);
+        const radius=(role===6 ? 6 : 8)+(b.radius??0);
+        const center=role===6 ? 0 : -4;
+        if(role===4)s.trace.shot=()=>4.18;
+        const target={...foe(center,radius-.15),hp:3000};
+        const boss={...foe(center,-2),hp:3000,kind:20};
+        const outside={...foe(center,radius+.2),hp:3000};
+        s.enemies.push(target,boss,outside);
+        tick(['skill']);
+        const ev=v.events.find(e=>e.type==='blast');
+        assert.deepEqual([ev.role,ev.radius,p.skill],[role,radius,skillCooldown(p)]);
+        const falloff=role===6 ? 0 : 15*Math.hypot(target.x,1-ev.y,center-ev.z);
+        assert(Math.abs(3000-target.hp-power+falloff)<1e-6);
+        const base=role===6 ? 1.25 : 0;
+        assert.deepEqual([target.stun,boss.stun,outside.hp],[base+(b.stun??0),base,3000]);
+    }
+});
+
+test('无人机进阶在扩展射程内按新间隔开火并造成单次强化伤害',()=>{
+    for(const path of fullPaths) {
+        const {s,p,tick,shots,advance,power,bonus:b}=trained(7,path);
+        const target={...foe(-25.9-(b.range??0)),hp:10000};
+        s.enemies.push(target);
+        tick(['skill']);
+        assert.deepEqual([p.skill,p.buff,target.hp],[skillCooldown(p),power,10000-96-(b.damage??0)]);
+        const frames=Math.ceil(14.4/(1+(b.rate??0)/100));
+        advance(frames-1);
+        assert.equal(shots().length,1);
+        tick();
+        assert.equal(shots().length,2);
     }
 });

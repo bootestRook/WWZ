@@ -54,7 +54,7 @@ test('六种装备与电脑队友均有真实接触点，身体和头部分别�
 test('散射按目标合并，后来的头部优先，后续身体致死保留头部接触点',()=>{
     // Offset the second actor to catch an outer pellet, not penetration.
     const {shot,contacts,v} = fire(2,[foe(12,-5,40),foe(19,-5,200,.42)],{pitch:Math.atan2(-.45,5)});
-    assert.equal(v.events.length,1);
+    assert.deepEqual(v.events.map(e=>e.type),['reload','shot']);
     const a = contacts.filter(([id])=>id===12);
     const b = contacts.filter(([id])=>id===19);
     assert.deepEqual(a.map(hit=>hit[1]),[false,true,false]);
